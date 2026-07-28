@@ -1,10 +1,10 @@
-# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–7)
+# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–11)
 
 ---
 
 # Table of Contents
 
-- [RHEL 9 / Linux Fundamentals — Revision Notes](#rhel-9--linux-fundamentals--revision-notes-chapters-17)
+- [RHEL 9 / Linux Fundamentals — Revision Notes](#rhel-9--linux-fundamentals--revision-notes-chapters-111)
   - [1. Why Linux / Architecture](#1-why-linux--architecture)
   - [2. Accessing the Command Line](#2-accessing-the-command-line)
   - [3. Linux Filesystem Hierarchy](#3-linux-filesystem-hierarchy)
@@ -45,6 +45,47 @@
   - [7.7 Changing File and Directory Ownership](#77-changing-file-and-directory-ownership)
   - [7.8 Special Permissions](#78-special-permissions)
   - [7.9 Default File Permissions — `umask`](#79-default-file-permissions--umask)
+
+- [Chapter 8 — Monitoring and Managing Linux Processes](#chapter-8--monitoring-and-managing-linux-processes)
+  - [8.1 What is a Process?](#81-what-is-a-process)
+  - [8.2 Listing Processes — `ps`](#82-listing-processes--ps)
+  - [8.3 Process Trees — `pstree` / `ps fax`](#83-process-trees--pstree--ps-fax)
+  - [8.4 Finding Processes — `pgrep` / `pidof`](#84-finding-processes--pgrep--pidof)
+  - [8.5 Job Control — Foreground & Background](#85-job-control--foreground--background)
+  - [8.6 Killing Processes — Signals](#86-killing-processes--signals)
+  - [8.7 Logging Users Out Administratively](#87-logging-users-out-administratively)
+  - [8.8 Real-Time Process Monitoring — `top`](#88-real-time-process-monitoring--top)
+  - [8.9 Process Scheduling & Priority — `nice` / `renice`](#89-process-scheduling--priority--nice--renice)
+
+- [Chapter 9 — Managing Services with `systemd`](#chapter-9--managing-services-with-systemd)
+  - [9.1 Introduction to systemd](#91-introduction-to-systemd)
+  - [9.2 Listing Service Units](#92-listing-service-units)
+  - [9.3 Viewing Service States — `systemctl status`](#93-viewing-service-states--systemctl-status)
+  - [9.4 Verifying Specific States](#94-verifying-specific-states)
+  - [9.5 Controlling System Services](#95-controlling-system-services)
+  - [9.6 Listing Unit Dependencies](#96-listing-unit-dependencies)
+  - [9.7 Masking and Unmasking Services](#97-masking-and-unmasking-services)
+  - [9.8 Enabling Services to Start or Stop at Boot](#98-enabling-services-to-start-or-stop-at-boot)
+  - [9.9 Summary of `systemctl` Commands](#99-summary-of-systemctl-commands)
+
+- [Chapter 10 — OpenSSH & Secure Remote Access](#chapter-10--openssh--secure-remote-access)
+  - [10.1 What is OpenSSH?](#101-what-is-openssh)
+  - [10.2 Secure Shell Examples](#102-secure-shell-examples)
+  - [10.3 SSH Key-Based Authentication](#103-ssh-key-based-authentication)
+  - [10.4 Sharing the Public Key — `ssh-copy-id`](#104-sharing-the-public-key--ssh-copy-id)
+  - [10.5 `/etc/ssh/` Directory Contents](#105-etcssh-directory-contents)
+  - [10.6 Customizing the OpenSSH Service Configuration](#106-customizing-the-openssh-service-configuration)
+
+- [Chapter 11 — System Logging & Time Management](#chapter-11--system-logging--time-management)
+  - [11.1 System Logging Overview](#111-system-logging-overview)
+  - [11.2 Selected System Log Files](#112-selected-system-log-files)
+  - [11.3 Overview of Syslog Priorities](#113-overview-of-syslog-priorities)
+  - [11.4 Reviewing Syslog Files — `rsyslog`](#114-reviewing-syslog-files--rsyslog)
+  - [11.5 Log Rotation — `logrotate`](#115-log-rotation--logrotate)
+  - [11.6 Reviewing the systemd Journal — `journalctl`](#116-reviewing-the-systemd-journal--journalctl)
+  - [11.7 Making the Journal Persistent](#117-making-the-journal-persistent)
+  - [11.8 Maintaining Accurate Time — `timedatectl`](#118-maintaining-accurate-time--timedatectl)
+  - [11.9 Quick Reference: Most-Used `journalctl` Options](#119-quick-reference-most-used-journalctl-options)
 
 - [Quick Recap — Your Own Notes (Consolidated)](#quick-recap--your-own-notes-consolidated)
 
@@ -1222,6 +1263,728 @@ echo "umask 007" >> ~/.bashrc
 ```
 
 ---
+---
+
+# Chapter 8 — Monitoring and Managing Linux Processes
+
+## 8.1 What is a Process?
+
+- A **process** is a running instance of a launched, executable program.
+- Every new process is assigned a unique **process ID (PID)** for tracking and security.
+- The **PID** and the **parent's process ID (PPID)** are elements of the new process environment.
+- Any process may create a **child process**.
+- **PID #1** is always `systemd` (the first process started by the kernel) — this is the equivalent of `initd` in RHEL 6.
+
+## 8.2 Listing Processes — `ps`
+
+The `ps` command lists current processes and can provide detailed information, including:
+- User identification (**UID**) — determines process privileges
+- Unique process identification (**PID**)
+- CPU and real time already expended
+- How much memory the process has allocated
+- The location of process stdout, known as the **controlling terminal**
+- The current process state
+
+**Plain `ps`** (no options) — only shows processes tied to the *current* shell/terminal:
+```bash
+[root@server ~]# ps
+   PID TTY          TIME CMD
+ 32066 pts/1    00:00:01 bash
+ 38209 pts/1    00:00:00 ps
+[root@server ~]# echo $$
+32066          # $$ = PID of the current shell
+```
+
+**`ps -l`** — long listing, more technical detail (F, S, UID, PID, PPID, C, PRI, NI, ADDR, SZ, WCHAN, TTY, TIME, CMD):
+```bash
+[regular@server ~]$ ps -l
+F S   UID   PID  PPID  C PRI  NI ADDR SZ WCHAN  TTY          TIME CMD
+0 S  1000  6142  6136  0  80   0    - 56029 do_wai pts/4  00:00:00 bash
+0 R  1000  6249  6142  0  80   0    -    -   -     pts/4  00:00:00 ps
+```
+
+**Common option sets:**
+| Style | Command | Meaning |
+|---|---|---|
+| BSD-style | `ps aux` | ALL processes, including ones without a controlling terminal |
+| BSD-style long | `ps lax` | Long listing of ALL processes (more technical detail) |
+| UNIX-style | `ps -ef` | Similar to `aux`, lists all processes |
+
+```bash
+[user@host ~]$ ps aux
+USER   PID %CPU %MEM   VSZ   RSS TTY  STAT START   TIME COMMAND
+root     1  0.1  0.1 51648  7504 ?    Ss   17:45   0:03 /usr/lib/systemd/syst
+root     2  0.0  0.0     0     0 ?    S    17:45   0:00 [kthreadd]
+...
+
+[user@host ~]$ ps -ef
+UID    PID  PPID  C STIME TTY          TIME CMD
+root     1     0  0 17:45 ?        00:00:03 /usr/lib/systemd/systemd --switched-ro
+root     2     0  0 17:45 ?        00:00:00 [kthreadd]
+```
+
+> `ps` output is a **single, one-time snapshot**. For a continuously-updating live view, use `top` (see §8.8).
+
+## 8.3 Process Trees — `pstree` / `ps fax`
+
+`ps` can display processes in a **tree format** to visualize parent/child relationships:
+
+```bash
+[root@lab01 ~]# pstree              # process status tree
+[root@lab01 ~]# ps fax              # same idea (process status tree)
+[root@lab01 ~]# pstree -p           # display PID of each process
+[root@lab01 ~]# pstree -p karim     # process tree of a specific user
+```
+
+Example output:
+```
+systemd─┬─ModemManager───3*[{ModemManager}]
+        ├─NetworkManager──2*[{NetworkManager}]
+        ├─accounts-daemon──3*[{accounts-daemon}]
+        ├─sshd───sshd-session───sshd-session───bash───pstree
+        │         └─sshd-session───sshd-session───bash
+        ...
+```
+
+Scoped to one user:
+```bash
+[root@server ~]# pstree -p regular
+sshd-session(6136)───bash(6142)
+
+systemd(3441)───(sd-pam)(3444)
+                └─dbus-broker-lau(6271)───dbus-broker(6272)
+```
+
+## 8.4 Finding Processes — `pgrep` / `pidof`
+
+`pgrep` behaves much like `pkill` (same options), except it **lists** matching processes instead of killing them:
+
+```bash
+pgrep -u user -l         # show process name(s) of a specific user
+pgrep -u karim -l
+# 38236 systemd
+# 38239 (sd-pam)
+# 38247 sshd
+# 38248 bash
+# 38282 vim
+
+pgrep -u regular          # just PIDs
+pidof sleep                # PID(s) of a command by name
+```
+
+## 8.5 Job Control — Foreground & Background
+
+- **Job control** is a shell feature that lets a single shell instance run and manage multiple commands.
+- Only **one job** can read input / keyboard-generated signals from a terminal at a time — this is the **foreground** process of that controlling terminal.
+- A **background** process of a terminal is a member of any other job associated with that terminal. It cannot read input or receive keyboard interrupts, but may still write to the terminal. A background job may be **stopped (suspended)** or **running**. If a running background job tries to read from the terminal, it is automatically suspended.
+- Each terminal is its own **session**, and can have one foreground process plus any number of independent background processes. A job belongs to exactly one session (its controlling terminal's).
+
+**Starting a job in the background** — append `&`:
+```bash
+[root@server ~]# ls -lR / &>/tmp/all-files.txt &
+[1] 38302
+
+[root@server ~]# jobs
+[1]+  Exit 1     ls --color=auto -lR / &> /tmp/all-files.txt
+
+[root@server ~]# sleep 100 &
+[1] 38304
+
+[root@server ~]# jobs
+[1]+  Running    sleep 100 &
+```
+
+**Suspending a foreground job & sending it to background:**
+```bash
+sleep 10000
+^Z                                  # Ctrl+Z suspends it
+[1]+  Stopped        sleep 10000
+
+[user@host ~]$ bg %1                # resume it, running in the background
+[1]+ sleep 10000 &
+```
+
+- `ps j` — displays information relating to jobs.
+
+## 8.6 Killing Processes — Signals
+
+The `kill` command sends a **signal** to a process by PID number. Despite its name, `kill` can send **any** signal — not just those that terminate a program. List all available signal names/numbers with:
+
+```bash
+kill -l
+#  1) SIGHUP     2) SIGINT    3) SIGQUIT   4) SIGILL    5) SIGTRAP
+#  6) SIGABRT    7) SIGBUS    8) SIGFPE    9) SIGKILL  10) SIGUSR1
+# 11) SIGSEGV   12) SIGUSR2  13) SIGPIPE  14) SIGALRM  15) SIGTERM
+# ... (64 total)
+```
+
+**Most important signals:**
+| Signal | Meaning |
+|---|---|
+| `kill -15` / `kill` (default) | **SIGTERM** — terminate the process cleanly |
+| `kill -9` | **SIGKILL** — aggressive/forced termination (emergency use only, **not recommended** as a first resort — the process cannot clean up) |
+| `kill -1` | **SIGHUP** — reload / re-read the configuration without terminating the process |
+
+```bash
+pidof vim
+# 4123
+kill 4123                # default = SIGTERM (15) — clean termination
+
+pidof vim
+# 7073
+kill -9 7073              # SIGKILL — forceful
+kill -SIGKILL 7073         # same thing, by name
+
+pkill vim                   # kill by process NAME instead of PID (default SIGTERM)
+killall vim                  # same idea — kills all processes named "vim"
+pkill -U user                 # kill all processes owned by "user"
+```
+
+Example — kill all `sleep` processes at once:
+```bash
+[root@server ~]# pidof sleep
+38334 38333 38332
+[root@server ~]# killall sleep
+[1]   Terminated    sleep 1000
+[2]-  Terminated    sleep 1000
+[3]+  Terminated    sleep 1000
+```
+
+## 8.7 Logging Users Out Administratively
+
+You may need to log other users off the system for reasons such as: a security violation, an unresponsive session, overused resources, or improper access to materials. In these cases, administratively terminate their session using signals.
+
+First identify the PIDs to kill using **`pgrep`**, then kill them with **`pkill`**:
+```bash
+[root@host ~]# pgrep -l -u bob
+6964 bash
+6998 sleep
+6999 sleep
+7000 sleep
+
+[root@host ~]# pkill -SIGKILL -u bob      # kill every process owned by bob
+[root@host ~]# pgrep -l -u bob             # confirm — nothing left
+```
+
+## 8.8 Real-Time Process Monitoring — `top`
+
+`top` gives a **dynamic**, continuously-updating view of system processes (unlike the one-time snapshot from `ps`).
+
+```bash
+top                # live view
+top -n 2           # max number of iterations/frames before ending
+top -d 2           # delay (seconds) between each screen update
+```
+
+**Interactive keystrokes inside `top`:**
+| Key | Purpose |
+|---|---|
+| `1` | Toggle showing all CPU cores individually vs summary |
+| `s` | Change the default refresh rate (default: 3 seconds) |
+| `h` or `?` | Help for interactive keystrokes |
+| `k` | Kill a process (prompts for PID + signal) |
+| `r` | Renice a process |
+| `M` / `Shift+M` | Sort by memory usage (descending) |
+| `P` / `Shift+P` | Sort by CPU utilization (descending) |
+| `n` | Change number of processes shown |
+| `w` | Save current display configuration |
+| `q` | Quit |
+| `L, T, M` | Toggle load/threads/memory header lines |
+| `Shift+H` | Toggle threads — show process summary vs individual threads |
+| `U, Shift+U` | Filter by a specific username |
+
+## 8.9 Process Scheduling & Priority — `nice` / `renice`
+
+- Linux runs many processes "simultaneously" using **time-slicing**; the kernel component that performs the switching is the **process scheduler**.
+- There are exactly **40 levels of niceness** a process can have, ranging from **-20 to 19**.
+- By default, a process **inherits** its nice level from its parent — usually **0**.
+- **Higher** nice values = **less** priority (nicer to other processes). **Lower** (more negative) nice values = **higher** priority.
+- Only **root** may set **negative** nice values or lower the nice level of an existing process.
+- **Unprivileged users** may only set **positive** nice levels on their own processes, and can only **raise** (never lower) an existing process's nice value.
+
+**Viewing nice values:**
+```bash
+ps l                                          # shows NI column
+ps axo user,pid,nice,command                  # custom columns
+ps axo user,pid,command,nice --sort=nice       # sort by nice value
+ps axo user,pid,command,nice --sort=user        # sort by user
+
+ps axo user,pid,nice,command | grep ^karim
+# karim   38349   0  /usr/lib/systemd/systemd --user
+```
+
+**`nice`** — start a NEW process with a user-defined priority (default niceness applied by `nice` alone is **10**):
+```bash
+nice vim text &            # start vim with default nice offset (10)
+nice -n 5 vim text &        # start vim with a specific nice value
+```
+
+**`renice`** — change the priority of an **already-running** process:
+```bash
+renice 10 38505
+# 38505 (process ID) old priority 0, new priority 10
+
+renice 19 $(pgrep sleep)     # renice ALL matching PIDs at once
+# 38505 (process ID) old priority 10, new priority 19
+# 38506 (process ID) old priority 0, new priority 19
+# 38507 (process ID) old priority 0, new priority 19
+```
+> Inside `top`, press **`r`** to renice a process interactively (prompts for PID, then new value).
+
+---
+---
+
+# Chapter 9 — Managing Services with `systemd`
+
+## 9.1 Introduction to systemd
+
+- In Red Hat Enterprise Linux, the **first process that starts (PID 1)** is **`systemd`**.
+- The `systemd` daemon manages startup for Linux, including service startup and service management in general. It activates system resources, server daemons, and other processes both at **boot time** and on a **running system**.
+
+## 9.2 Listing Service Units
+
+Use `systemctl` to explore the current state of the system.
+
+```bash
+systemctl list-units --type=service          # lists all currently loaded, ACTIVE service units (default)
+systemctl list-units --type=service --all      # lists ALL service units regardless of activation state
+systemctl --failed --type=service               # lists FAILED service units
+```
+> Use the `--state=` option to filter further by the values shown in the `LOAD`, `ACTIVE`, or `SUB` columns.
+
+## 9.3 Viewing Service States — `systemctl status`
+
+View the status of a specific unit:
+```bash
+systemctl status sshd.service
+```
+```
+● sshd.service - OpenSSH server daemon
+   Loaded: loaded (/usr/lib/systemd/system/sshd.service; enabled; vendor preset: enabled)
+   Active: active (running) since Wed 2022-12-21 11:48:58 EET; 3h 16min ago
+     Docs: man:sshd(8)
+           man:sshd_config(5)
+ Main PID: 1017 (sshd)
+    Tasks: 1 (limit: 12004)
+   Memory: 5.8M
+      CPU: 581ms
+   CGroup: /system.slice/sshd.service
+           └─1017 "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"
+```
+> If the unit type is omitted, `systemctl status NAME` will show the status of a **service** unit if one exists by that name.
+
+**Key fields in the output:**
+| Field | Description |
+|---|---|
+| Loaded | Whether the service unit is loaded into memory |
+| Active | Whether the service unit is running, and if so, how long |
+| Main PID | The main process ID of the service, including command name |
+| Status | Additional information about the service |
+
+**Service state keywords (in `systemctl` output):**
+| Keyword | Description |
+|---|---|
+| `loaded` | Unit configuration file has been processed |
+| `active (running)` | Running with one or more continuing processes |
+| `active (exited)` | Successfully completed a one-time configuration |
+| `active (waiting)` | Running but waiting for an event |
+| `inactive` | Not running |
+| `enabled` | Is started at boot time |
+| `disabled` | Is not set to be started at boot time |
+| `static` | Cannot be enabled, but may be started automatically by an enabled unit |
+
+## 9.4 Verifying Specific States
+
+```bash
+systemctl is-active sshd.service      # → active | inactive
+systemctl is-enabled sshd.service      # → enabled | disabled
+systemctl is-failed sshd.service        # → active | failed
+systemctl is-system-running              # → overall system state, e.g. "running"
+
+systemctl --failed --type=service         # list ALL failed units
+```
+
+## 9.5 Controlling System Services
+
+```bash
+systemctl start sshd.service       # start a service
+systemctl stop sshd.service          # stop a currently running service
+systemctl restart sshd.service        # restart a service (full stop + start)
+systemctl reload sshd.service          # re-read the configuration file WITHOUT stopping the service
+```
+
+## 9.6 Listing Unit Dependencies
+
+`systemctl list-dependencies UNIT` displays a hierarchy mapping of dependencies required to start the unit:
+```bash
+systemctl list-dependencies sshd.service
+# sshd.service
+# ├─system.slice
+# ├─sshd-keygen.target
+# │ ├─sshd-keygen@ecdsa.service
+# │ ├─sshd-keygen@ed25519.service
+# │ └─sshd-keygen@rsa.service
+# └─sysinit.target
+#   ...
+```
+
+## 9.7 Masking and Unmasking Services
+
+**Masking** completely disables a service — it can't be started **manually or at boot**, until unmasked. This is done by symlinking the unit file to `/dev/null`.
+
+```bash
+systemctl mask sendmail.service
+# Created symlink /etc/systemd/system/sendmail.service → /dev/null
+
+systemctl list-unit-files --type=service | grep sendmail
+# sendmail.service   masked
+
+systemctl start sendmail.service
+# Failed to start sendmail.service: Unit sendmail.service is masked.
+
+systemctl unmask sendmail
+# Removed "/etc/systemd/system/sendmail.service"
+```
+
+## 9.8 Enabling Services to Start or Stop at Boot
+
+```bash
+systemctl enable sshd.service       # configure the service to start at boot
+systemctl disable sshd.service        # prevent the service from starting automatically at boot
+```
+> `enable`/`disable` only control **boot-time** startup — they do not start or stop the service *right now*. Combine with `start`/`stop` as needed (or use `systemctl enable --now UNIT`).
+
+## 9.9 Summary of `systemctl` Commands
+
+| Task | Command |
+|---|---|
+| View detailed information about a unit's state | `systemctl status UNIT` |
+| Stop a service on a running system | `systemctl stop UNIT` |
+| Start a service on a running system | `systemctl start UNIT` |
+| Restart a service on a running system | `systemctl restart UNIT` |
+| Reload the configuration file of a running service | `systemctl reload UNIT` |
+| Completely disable a service from being started, both manually and at boot | `systemctl mask UNIT` |
+| Make a masked service available again | `systemctl unmask UNIT` |
+| Configure a service to start at boot time | `systemctl enable UNIT` |
+| Disable a service from starting at boot time | `systemctl disable UNIT` |
+| List units required and wanted by the specified unit | `systemctl list-dependencies UNIT` |
+
+---
+---
+
+# Chapter 10 — OpenSSH & Secure Remote Access
+
+## 10.1 What is OpenSSH?
+
+- **OpenSSH** implements the **Secure Shell (SSH)** protocol on Red Hat Enterprise Linux systems.
+- The SSH protocol enables systems to communicate in an **encrypted and secure fashion over an insecure network**.
+- The first time a user connects to a particular server via `ssh`, the `ssh` command stores the server's **public key** in the user's `~/.ssh/known_hosts` file.
+
+**SSH connection flow:**
+```
+SSH Client                                    SSH Server
+    │  1. Client initiates connection by contacting server ─────►
+    │  ◄───────────────── 2. Sends server public key ────────────│
+    │  3. Negotiate parameters and open secure channel ◄────────►│
+    │  4. User login to server host operating system ───────────►│
+```
+
+## 10.2 Secure Shell Examples
+
+**Interactive login:**
+```bash
+[user01@host ~]$ ssh user02@remotehost
+user02@remotehost's password: shadowman
+...output omitted...
+[user02@remotehost ~]$
+```
+Logs you in as `user02`, prompting for that user's password on the remote system.
+
+**Run a single remote command (no interactive shell):**
+```bash
+[student@servera ~]$ ssh student@serverb hostname
+student@serverb's password: student
+serverb.lab.example.com
+```
+Runs the `hostname` command on `serverb` as `student` without dropping into a remote interactive shell.
+
+**First-time connection & host key verification:**
+```bash
+[root@client ~]# ssh karim@10.140.200.29
+The authenticity of host '10.140.200.29 (10.140.200.29)' can't be established.
+ED25519 key fingerprint is SHA256:z9gjRbg/pF601acxfFr4nwIpaR9PmCivFMYVTDwvgQ0.
+This key is not known by any other names
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added '10.140.200.29' (ED25519) to the list of known hosts.
+karim@10.140.200.29's password:
+```
+The confirmed host key is then stored in `~/.ssh/known_hosts` (one line per key type — ED25519, RSA, ECDSA, etc.).
+
+## 10.3 SSH Key-Based Authentication
+
+You can configure an SSH server to allow authentication **without a password** using key-based authentication, based on a **private/public key scheme**.
+
+**Generating SSH keys:**
+```bash
+ssh-keygen
+# Generating public/private rsa key pair.
+# Enter file in which to save the key (/root/.ssh/id_rsa):
+```
+- By default, keys are saved as `~/.ssh/id_rsa` (private) and `~/.ssh/id_rsa.pub` (public).
+- Keys are stored in the `.ssh/` directory of the user's home directory.
+- Required permission modes: **`600`** on the private key, **`644`** on the public key.
+
+```bash
+ls -l ~/.ssh/
+# -rw-------. 1 root root 2610 ... id_rsa
+# -rw-r--r--. 1 root root  573 ... id_rsa.pub
+```
+
+## 10.4 Sharing the Public Key — `ssh-copy-id`
+
+Before key-based authentication can be used, the **public key** must be copied to the destination system.
+
+```bash
+ssh-copy-id -i .ssh/id_rsa.pub user@remotehost
+```
+- If the path to the public key is omitted, `ssh-copy-id` defaults to `/home/user/.ssh/id_rsa.pub`.
+
+## 10.5 `/etc/ssh/` Directory Contents
+
+```bash
+cd /etc/ssh/
+ls -l
+```
+| File | Purpose |
+|---|---|
+| `moduli` | Diffie-Hellman key exchange parameters |
+| `ssh_config` | System-wide **client**-side SSH configuration |
+| `ssh_config.d/` | Drop-in directory for client config snippets |
+| `sshd_config` | Main **server**-side (daemon) configuration file |
+| `sshd_config.d/` | Drop-in directory for server config snippets |
+| `ssh_host_ecdsa_key` / `.pub` | Host's ECDSA key pair |
+| `ssh_host_ed25519_key` / `.pub` | Host's ED25519 key pair |
+| `ssh_host_rsa_key` / `.pub` | Host's RSA key pair |
+
+## 10.6 Customizing the OpenSSH Service Configuration
+
+- OpenSSH's service is provided by a daemon called **`sshd`**. Its main configuration file is **`/etc/ssh/sshd_config`**.
+- The server (daemon) config file **includes** any `*.conf` files under `/etc/ssh/sshd_config.d/` automatically:
+```
+Include /etc/ssh/sshd_config.d/*.conf
+```
+
+### Prohibit the superuser (root) from logging in via SSH
+It's good practice to prohibit direct root login from remote systems (reduces attack surface / brute-force risk on a well-known account).
+
+- Controlled by the **`PermitRootLogin`** setting in `/etc/ssh/sshd_config`.
+- `PermitRootLogin yes` → root logins are permitted (not recommended).
+- The SSH server (`sshd`) must be **reloaded** for configuration changes to take effect:
+```bash
+systemctl reload sshd
+```
+
+### Disable password-based authentication (force key-based only)
+```
+# In /etc/ssh/sshd_config
+PasswordAuthentication no
+```
+Then save and reload:
+```bash
+:wq
+systemctl reload sshd
+```
+
+---
+---
+
+# Chapter 11 — System Logging & Time Management
+
+## 11.1 System Logging Overview
+
+- Processes and the operating system **kernel** record a log of events that happen. These logs are used to **audit the system** and **troubleshoot problems**.
+- Many systems record logs of events in **text files** kept in the **`/var/log`** directory. These can be inspected with normal text utilities such as `less` and `tail`.
+- In RHEL 9, syslog messages are handled by **two services**:
+
+| Service | Role |
+|---|---|
+| **`systemd-journald`** | A component of `systemd` responsible for viewing and management of log files (the binary "journal") |
+| **`rsyslog`** | Sorts and writes syslog messages to log files that **persist across reboots** in `/var/log` |
+
+## 11.2 Selected System Log Files
+
+| Log File | Type of Messages Stored |
+|---|---|
+| `/var/log/messages` | Most syslog messages are logged here. Exceptions: authentication, email processing, scheduled job execution, and purely debugging-related messages |
+| `/var/log/secure` | Syslog messages related to security and authentication events |
+| `/var/log/maillog` | Syslog messages related to the mail server |
+| `/var/log/cron` | Syslog messages related to scheduled job execution |
+| `/var/log/boot.log` | Non-syslog console messages related to system startup |
+
+## 11.3 Overview of Syslog Priorities
+
+The standard **eight** syslog priorities, from **highest to lowest**:
+
+| Code | Priority | Severity |
+|---|---|---|
+| 0 | `emerg` | System is unusable |
+| 1 | `alert` | Action must be taken immediately |
+| 2 | `crit` | Critical condition |
+| 3 | `err` | Non-critical error condition |
+| 4 | `warning` | Warning condition |
+| 5 | `notice` | Normal but significant event |
+| 6 | `info` | Informational event |
+| 7 | `debug` | Debugging-level message |
+
+## 11.4 Reviewing Syslog Files — `rsyslog`
+
+The `rsyslog` service uses the **facility** and **priority** of log messages to decide how to handle them. This is configured by rules in **`/etc/rsyslog.conf`**.
+
+**Sample rules:**
+```
+#### RULES ####
+
+# Log all kernel messages to the console.
+# Logging much else clutters up the screen.
+#kern.*                                                /dev/console
+
+# Log anything (except mail) of level info or higher.
+# Don't log private authentication messages!
+*.info;mail.none;authpriv.none;cron.none               /var/log/messages
+
+# The authpriv file has restricted access.
+authpriv.*                                              /var/log/secure
+
+# Log all the mail messages in one place.
+mail.*                                                  -/var/log/maillog
+
+# Log cron stuff
+cron.*                                                  /var/log/cron
+```
+Rule format: `facility.priority    destination`
+
+After editing `/etc/rsyslog.conf`, restart the service to apply changes:
+```bash
+less /etc/rsyslog.conf
+systemctl restart rsyslog.service
+```
+
+## 11.5 Log Rotation — `logrotate`
+
+Configured in **`/etc/logrotate.conf`** (plus drop-in files under `/etc/logrotate.d/`), `logrotate` prevents log files from growing indefinitely.
+
+```
+# see "man logrotate" for details
+
+# global options do not affect preceding include directives
+
+# rotate log files weekly
+weekly
+
+# keep 4 weeks worth of backlogs
+rotate 4
+
+# create new (empty) log files after rotating old ones
+create
+
+# use date as a suffix of the rotated file
+dateext
+
+# uncomment this if you want your log files compressed
+#compress
+
+# packages drop log rotation information into this directory
+include /etc/logrotate.d
+```
+
+## 11.6 Reviewing the systemd Journal — `journalctl`
+
+The **journal** is `systemd-journald`'s structured, binary log — `journalctl` is the tool to read it.
+
+- `journalctl` **highlights** important messages: entries at **notice** or **warning** priority appear in **bold**; entries at **error** priority or higher appear in **red**.
+
+```bash
+journalctl -n 5           # show the last 5 log entries (default -n with no number = last 10)
+journalctl -f              # "follow" mode — like tail -f; outputs last 10 lines then streams new entries; Ctrl+C to exit
+journalctl -p err           # show entries at the "err" priority or higher
+journalctl -p info            # list entries at "info" priority or higher
+journalctl --since yesterday    # entries since a relative/absolute time
+journalctl _PID=1                # filter by a specific PID (systemd-style field match)
+journalctl _UID=0                 # filter by a specific UID
+```
+
+## 11.7 Making the Journal Persistent
+
+By default the journal lives in **`/run/log/journal`**, which is **volatile** (wiped on reboot, since `/run` is tmpfs).
+
+```bash
+ls -ld /run/log/journal
+# drwxr-sr-x+ 3 root systemd-journal 60 ... /run/log/journal
+```
+
+To make journal logs **persist across reboots**, create `/var/log/journal` with the correct ownership/permissions, then set `Storage=persistent`:
+
+```bash
+mkdir /var/log/journal
+chown -R root:systemd-journal /var/log/journal
+chmod g+s /var/log/journal          # setgid so new files inherit the systemd-journal group
+
+vi /etc/systemd/journald.conf
+```
+```ini
+[Journal]
+Storage=persistent
+#Compress=yes
+#Seal=yes
+#SplitMode=uid
+#SyncIntervalSec=5m
+#RateLimitIntervalSec=30s
+#RateLimitBurst=10000
+```
+Save (`:wq`) — journald will now log persistently under `/var/log/journal/`.
+
+## 11.8 Maintaining Accurate Time — `timedatectl`
+
+`timedatectl` shows and manages current time-related system settings: current time, time zone, and NTP synchronization status.
+
+```bash
+timedatectl                          # overview of current time settings
+# Local time: Sun 2023-01-08 06:27:30 AST
+# Universal time: Sun 2023-01-08 10:27:30 UTC
+# RTC time: Sun 2023-01-08 10:27:30
+# Time zone: America/Aruba (AST, -0400)
+# System clock synchronized: no
+# NTP service: active
+# RTC in local TZ: no
+
+timedatectl list-timezones             # list the available timezone database entries
+timedatectl set-timezone Africa/Cairo    # change the system's current timezone (root only)
+timedatectl set-timezone America/Aruba
+
+tzselect                                  # interactive helper to determine the right timezone name
+
+timedatectl set-time 9:00:00               # change the system's current time
+                                             # format: "YYYY-MM-DD hh:mm:ss" (date or time may be omitted)
+```
+
+## 11.9 Quick Reference: Most-Used `journalctl` Options
+
+| Command | Purpose |
+|---|---|
+| `journalctl` | Show the entire journal (oldest → newest) |
+| `journalctl -n` | Show the last **10** log entries (default) |
+| `journalctl -n 5` | Show the last **5** log entries |
+| `journalctl -p [priority]` | Filter by priority level (`emerg`…`debug`), e.g. `journalctl -p info` |
+| `journalctl -f` | Follow mode — stream new entries live (like `tail -f`) |
+| `journalctl --since yesterday` | Show entries since a given time expression |
+| `journalctl --until "2024-01-01"` | Show entries up to a given time |
+| `journalctl _PID=1` | Filter entries by a specific PID |
+| `journalctl _UID=0` | Filter entries by a specific UID |
+| `journalctl -u UNIT` | Filter entries for a specific systemd unit (e.g. `sshd.service`) |
+| `journalctl -k` | Show only kernel messages (like `dmesg`) |
+| `journalctl --disk-usage` | Show how much disk space the journal is using |
+
+---
 
 ## Quick Recap — Your Own Notes (Consolidated)
 
@@ -1247,4 +2010,38 @@ echo "umask 007" >> ~/.bashrc
 • .bash_profile → runs once at LOGIN shell start (env vars, PATH)
 • .bashrc       → runs for EVERY interactive shell (aliases, prompt, functions)
   .bash_profile usually sources .bashrc so both apply at login.
+
+• PID #1 is always systemd (equivalent of initd in RHEL6).
+
+• ps = one-time snapshot; top = live, continuously-updating view.
+
+• kill sends SIGNALS, not just "termination" — default is SIGTERM (15,
+  clean shutdown). SIGKILL (9) is forceful/last-resort. SIGHUP (1) reloads
+  config without killing the process.
+
+• Nice values run from -20 (highest priority) to 19 (lowest priority).
+  Only root can go negative or lower an existing process's niceness.
+
+• systemctl mask = fully blocks a service (symlinks unit to /dev/null),
+  even from manual starts. unmask reverses it.
+  enable/disable only control BOOT-time behavior, not the current state.
+
+• SSH first connection → key fingerprint prompt → stored in
+  ~/.ssh/known_hosts. Key-based auth needs ssh-keygen (client) +
+  ssh-copy-id (push public key to server). Private key perms = 600,
+  public key perms = 644.
+
+• PermitRootLogin (sshd_config) → controls whether root can SSH in directly.
+  PasswordAuthentication no → forces key-based auth only.
+  Always `systemctl reload sshd` after editing sshd_config.
+
+• Two services handle logging: systemd-journald (binary journal, viewing/
+  management) and rsyslog (writes persistent text logs to /var/log).
+
+• Journal is volatile by default (/run/log/journal). Make it persistent by
+  creating /var/log/journal (root:systemd-journal, setgid) and setting
+  Storage=persistent in /etc/systemd/journald.conf.
+
+• journalctl -n [N] = last N entries; -f = follow (like tail -f);
+  -p [priority] = filter by severity; --since/--until = time filters.
 ```
