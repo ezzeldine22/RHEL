@@ -1,10 +1,10 @@
-# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–11)
+# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–12)
 
 ---
 
 # Table of Contents
 
-- [RHEL 9 / Linux Fundamentals — Revision Notes](#rhel-9--linux-fundamentals--revision-notes-chapters-111)
+- [RHEL 9 / Linux Fundamentals — Revision Notes](#rhel-9--linux-fundamentals--revision-notes-chapters-112)
   - [1. Why Linux / Architecture](#1-why-linux--architecture)
   - [2. Accessing the Command Line](#2-accessing-the-command-line)
   - [3. Linux Filesystem Hierarchy](#3-linux-filesystem-hierarchy)
@@ -86,6 +86,21 @@
   - [11.7 Making the Journal Persistent](#117-making-the-journal-persistent)
   - [11.8 Maintaining Accurate Time — `timedatectl`](#118-maintaining-accurate-time--timedatectl)
   - [11.9 Quick Reference: Most-Used `journalctl` Options](#119-quick-reference-most-used-journalctl-options)
+
+- [Chapter 12 — Manage Networking](#chapter-12--manage-networking)
+  - [12.1 TCP/IP Network Model](#121-tcpip-network-model)
+  - [12.2 Network Interface Names](#122-network-interface-names)
+  - [12.3 IPv4 Addresses, Subnets & Netmasks](#123-ipv4-addresses-subnets--netmasks)
+  - [12.4 IPv4 Routes](#124-ipv4-routes)
+  - [12.5 IPv6 Addresses & Subnets](#125-ipv6-addresses--subnets)
+  - [12.6 IPv6 Address Configuration](#126-ipv6-address-configuration)
+  - [12.7 Hostnames and IP Addresses](#127-hostnames-and-ip-addresses)
+  - [12.8 Validate Network Configuration](#128-validate-network-configuration)
+  - [12.9 Troubleshoot Routers, Ports & Services](#129-troubleshoot-routers-ports--services)
+  - [12.10 Configure Networking with `nmcli`](#1210-configure-networking-with-nmcli)
+  - [12.11 Edit Network Configuration Files](#1211-edit-network-configuration-files)
+  - [12.12 Configure Hostnames and Name Resolution](#1212-configure-hostnames-and-name-resolution)
+  - [12.13 Quick Reference: Networking Commands](#1213-quick-reference-networking-commands)
 
 - [Quick Recap — Your Own Notes (Consolidated)](#quick-recap--your-own-notes-consolidated)
 
@@ -1984,64 +1999,653 @@ timedatectl set-time 9:00:00               # change the system's current time
 | `journalctl -k` | Show only kernel messages (like `dmesg`) |
 | `journalctl --disk-usage` | Show how much disk space the journal is using |
 
+
+---
 ---
 
-## Quick Recap — Your Own Notes (Consolidated)
+# Chapter 12 — Manage Networking
 
-```text
-• By default, when you add a new user, they're assigned to a private group
-  whose only member is themselves, and given a unique UID.
+## 12.1 TCP/IP Network Model
 
-• Anyone in the "wheel" group has sudo privileges (via %wheel ALL=(ALL) ALL
-  in /etc/sudoers).
+- The **TCP/IP network model** is a simplified, four-layer set of protocols describing how data is packetized, addressed, transmitted, routed, and received between computers over a network (RFC 1122).
+- It maps loosely onto the 7-layer OSI model, with several OSI layers collapsed together.
 
-• userdel username     → delete the user but KEEP the home directory
-• userdel -r username  → delete the user AND its home directory
+**The four TCP/IP layers (top → bottom):**
 
-• Lock a user:    usermod -L
-• Unlock a user:  usermod -U
+| TCP/IP Layer | Purpose | Example protocols/services | Corresponding OSI layers |
+|---|---|---|---|
+| **Application** | App-to-app communication so clients/servers interoperate across platforms | SSH, HTTPS, FTP, SMTP, DNS, DHCP, TLS/SSL | Application, Presentation, Session |
+| **Transport** | End-to-end delivery between processes (ports) | **TCP** (reliable, connection-oriented), **UDP** (connectionless datagram) | Transport |
+| **Internet** (network) | Carries data from source host to destination host across networks | **IPv4**, **IPv6**, ICMP, IPsec | Network |
+| **Link** (media access) | Connection to the physical medium | Ethernet (802.3), Wi-Fi (802.11), MAC addressing | Data link, Physical |
 
-• chage → change a user's password aging parameters (-m, -M, -W, -I)
+- Application protocols use either **TCP** or **UDP** ports. Well-known/registered ports are listed in **`/etc/services`**.
+- A **socket** = the combination of an **IP address + port number**. Every packet has a source socket and a destination socket — useful when monitoring/filtering traffic.
+- Each host has an **IP address** and a **prefix** to determine its network address. **Routers** connect different networks together.
+- Every physical network device has a **MAC (Media Access Control) address** — a hardware address that identifies it on the local network segment.
 
-• locate    → search a prebuilt DB for any file/command in the system
-• updatedb  → rebuilds/updates the database that `locate` reads from
-• which vs whereis vs locate → see section 14 for the full comparison
+---
 
-• .bash_profile → runs once at LOGIN shell start (env vars, PATH)
-• .bashrc       → runs for EVERY interactive shell (aliases, prompt, functions)
-  .bash_profile usually sources .bashrc so both apply at login.
+## 12.2 Network Interface Names
 
-• PID #1 is always systemd (equivalent of initd in RHEL6).
+- Older RHEL versions named interfaces `eth0`, `eth1`, `eth2`... in **detection order** — but detection order isn't guaranteed to stay consistent across reboots (PCIe doesn't guarantee ordering), so names could shift unexpectedly.
+- **RHEL 7+** uses **persistent naming**: names are generated from firmware info, PCI bus topology, and device type — so a given piece of hardware keeps the same name across reboots, even if other hardware is added/removed.
 
-• ps = one-time snapshot; top = live, continuously-updating view.
+**Naming prefix by interface type:**
+| Prefix | Interface type |
+|---|---|
+| `en` | Ethernet |
+| `wl` | WLAN (Wi-Fi) |
+| `ww` | WWAN (mobile broadband) |
 
-• kill sends SIGNALS, not just "termination" — default is SIGTERM (15,
-  clean shutdown). SIGKILL (9) is forceful/last-resort. SIGHUP (1) reloads
-  config without killing the process.
+**Naming suffix (location info):**
+| Pattern | Meaning | Example |
+|---|---|---|
+| `oN` | On-board device, unique index `N` from firmware | `eno1` = on-board Ethernet device 1 |
+| `sN` | Device in PCI hotplug slot `N` | `ens3` = Ethernet card in PCI hotplug slot 3 |
+| `pMsN` | Device on PCI bus `M`, slot `N` | `wlp4s0` = WLAN card on PCI bus 4, slot 0 |
+| `...fN` | Function `N` of a multi-function device (appended) | `enp0s1f0` / `enp0s1f1` = functions 0 and 1 of the same card on bus 0, slot 1 |
 
-• Nice values run from -20 (highest priority) to 19 (lowest priority).
-  Only root can go negative or lower an existing process's niceness.
+> 💡 A system with a **single** network interface still gets a name from the hardware-information scheme (not the old `eth0` kernel scheme), because persistent naming means the name is set once and never changes even if hardware is added/removed later.
 
-• systemctl mask = fully blocks a service (symlinks unit to /dev/null),
-  even from manual starts. unmask reverses it.
-  enable/disable only control BOOT-time behavior, not the current state.
+---
 
-• SSH first connection → key fingerprint prompt → stored in
-  ~/.ssh/known_hosts. Key-based auth needs ssh-keygen (client) +
-  ssh-copy-id (push public key to server). Private key perms = 600,
-  public key perms = 644.
+## 12.3 IPv4 Addresses, Subnets & Netmasks
 
-• PermitRootLogin (sshd_config) → controls whether root can SSH in directly.
-  PasswordAuthentication no → forces key-based auth only.
-  Always `systemctl reload sshd` after editing sshd_config.
+- An **IPv4 address** is a **32-bit** number, written as four 8-bit decimal octets (0–255) separated by dots.
+- Split into two parts: **network prefix** (identifies the subnet) + **host number** (identifies a specific host on that subnet).
+- Hosts sharing the same network prefix are on the same subnet and can talk directly, without a router. A **gateway** (usually a router) connects different networks.
 
-• Two services handle logging: systemd-journald (binary journal, viewing/
-  management) and rsyslog (writes persistent text logs to /var/log).
+> **segment vs subnet:** *segment* usually refers to the physical/virtual link layer; *subnet* refers to the logical network-layer addressing of that segment. *Subnetting* = dividing one large network address into multiple smaller subnets.
 
-• Journal is volatile by default (/run/log/journal). Make it persistent by
-  creating /var/log/journal (root:systemd-journal, setgid) and setting
-  Storage=persistent in /etc/systemd/journald.conf.
+- Historically, fixed prefix sizes existed: **8 bits = Class A**, **16 bits = Class B**, **24 bits = Class C** (for unicast). Modern networking uses **CIDR (Classless Inter-Domain Routing)**, where the prefix can be any length — but admins still informally say "a class C-sized network" etc.
 
-• journalctl -n [N] = last N entries; -f = follow (like tail -f);
-  -p [priority] = filter by severity; --since/--until = time filters.
+**Netmask notation — two equivalent forms:**
+| Form | Example |
+|---|---|
+| CIDR notation | `/24` |
+| Dotted-decimal | `255.255.255.0` |
+
+- A **longer** netmask (e.g. `/28`) = fewer host bits = fewer possible hosts, smaller subnet.
+- A **shorter** netmask (e.g. `/16`) = more host bits = more possible hosts, larger subnet.
+
+### Key subnet addresses
+| Address | Definition |
+|---|---|
+| **Network address** | Lowest address in the subnet — host bits all `0` |
+| **Broadcast address** | Highest address in the subnet — host bits all `1`; used to send to every host on the subnet |
+| **Gateway address** | Any unique host address in the subnet, by convention the **first** usable address (host bits all `0` except the last bit = `1`). Not mandatory — subnets with no external routing needs may have no gateway. |
+
+### Calculating network/host bits
+- **Binary AND** the IP address with the netmask (up through the prefix length) → gives the **network** portion.
+- **Binary OR** the remaining bits → gives the **host** range boundaries.
+
 ```
+IP Address:  192.168.5.3   = 11000000.10101000.00000101.00000011
+Netmask:     255.255.255.0 = 11111111.11111111.11111111.00000000   (Prefix /24)
+                              └──────────Network──────────┘└Host┘
+```
+
+```
+IP Address:  172.17.5.3    = 10101100.00010001.00000101.00000011
+Netmask:     255.255.0.0   = 11111111.11111111.00000000.00000000   (Prefix /16)
+                              └────Network────┘└──────Host───────┘
+```
+
+### Worked examples
+
+**192.168.1.107/24** — a normal class-C-sized network (8 host bits, 254 usable hosts)
+| Field | Value |
+|---|---|
+| Network prefix | `/24` = `255.255.255.0` |
+| Network address | `192.168.1.0` |
+| Address range for hosts | `192.168.1.1` – `192.168.1.254` |
+| Broadcast address | `192.168.1.255` |
+
+**172.16.181.23/19** — a partial-octet (variable-length) netmask (13 host bits, 8190 usable hosts)
+| Field | Value |
+|---|---|
+| Network prefix | `/19` = `255.255.224.0` |
+| Network address | `172.16.160.0` |
+| Address range for hosts | `172.16.160.1` – `172.16.191.254` |
+| Broadcast address | `172.16.191.255` |
+
+**10.1.1.18/8** — a large network (24 host bits, 16,777,214 usable hosts)
+| Field | Value |
+|---|---|
+| Network prefix | `/8` = `255.0.0.0` |
+| Network address | `10.0.0.0` |
+| Address range for hosts | `10.0.0.1` – `10.255.255.254` |
+| Broadcast address | `10.255.255.255` |
+
+---
+
+## 12.4 IPv4 Routes
+
+- Every host has a **routing table** determining which network interface to use for a given destination network.
+- A routing table entry lists: **destination network**, **interface** to use, and (if needed) the **router IP** that forwards the packet toward its destination.
+- If **multiple** entries match a destination, the entry with the **longer (more specific) prefix wins**.
+- If **no** entry matches, the packet uses the **default route** (`0.0.0.0/0`) — which points at the local gateway router.
+- Routers forward non-locally-addressed traffic using their own routing table — possibly straight to the destination host (if on a directly attached subnet) or on to another router. This repeats (hop by hop) until the packet arrives.
+
+**Example routing table (for host `hostb`, with interfaces `ensp01` and `ensp02`):**
+| Destination | Interface | Router (if needed) |
+|---|---|---|
+| `192.168.5.0/24` | `ensp01` | — |
+| `192.168.6.0/24` | `ensp02` | — |
+| `172.17.0.0/16` | `ensp01` | `192.168.5.1` |
+| `0.0.0.0/0` (default) | `ensp01` | `192.168.5.1` |
+
+- Traffic to `192.168.6.0/24` → goes out **directly** via `ensp02` (directly attached network — closest/most specific match).
+- Traffic to `172.17.50.120` → matches the `172.17.0.0/16` entry → sent via `ensp01`, forwarded through router `192.168.5.1` (this router is **not** directly attached — an admin configured this route manually with knowledge of the topology).
+- Traffic to the Internet (no matching entry) → falls through to the **default route**, also via `ensp01`/`192.168.5.1`.
+
+### IPv4 address & route configuration methods
+- **DHCP**: a local DHCP client queries the subnet, negotiates a unique address + settings for a lease period, and must periodically renew the lease.
+- **Static**: settings read from local configuration files — must be coordinated with the network admin to avoid conflicts.
+
+---
+
+## 12.5 IPv6 Addresses & Subnets
+
+- IPv6 greatly expands the available address space; used heavily in enterprise networks and especially mobile/ISP networks.
+- RHEL operates in **dual-stack mode by default** — a single interface can hold both IPv4 and IPv6 addresses simultaneously.
+
+### IPv6 address format
+- **128-bit** number, written as **8 colon-separated groups** of 4 hexadecimal digits (nibbles); each group = 16 bits.
+
+```
+2001:0db8:0000:0010:0000:0000:0000:0001    (full form)
+2001:db8:0:10:0:0:0:1                      (leading zeros suppressed per group)
+2001:db8:0:10::1                           (consecutive all-zero groups compressed with ::)
+```
+
+**Rules for writing IPv6 addresses cleanly:**
+- Suppress leading zeros within a group.
+- Use exactly **one** `::` block to compress the *longest run* of consecutive all-zero groups.
+- If two equal-length runs of zero groups exist, compress the **leftmost** with `::` and write the rightmost as `:0:`.
+- Never use `::` to compress a **single** zero group — write `:0:` instead; save `::` for runs of 2+ groups.
+- Always use **lowercase** `a`–`f`.
+
+> **Important:** When writing a TCP/UDP port after an IPv6 address, wrap the address in square brackets so the port isn't mistaken for part of the address: `[2001:db8:0:10::1]:80`
+
+### IPv6 subnets
+- A normal IPv6 unicast address splits into **network prefix** + **interface ID**.
+- The **standard subnet mask is `/64`** for almost all normal addresses (64 bits network + 64 bits host/interface ID → 2^64 possible hosts per subnet).
+- Providers typically allocate a **shorter** prefix (e.g. `/48`) to an organization, leaving room to create many `/64` subnets from it (a `/48` → 16 bits available → up to 65,536 `/64` subnets).
+
+```
+IPv6 address:        2001:db8:0:1::1/64
+Allocation from ISP: 2001:db8::/48
+
+2001:0db8:0000:0001 : 0000:0000:0000:0001
+└─────/48 allocation─┘└─16 bits for local subnets─┘└──────interface ID (64 bits)──────┘
+```
+
+### Common/reserved IPv6 addresses and networks
+| Address/network | Purpose | Description |
+|---|---|---|
+| `::1/128` | Localhost | IPv6 equivalent of `127.0.0.1/8`, on the loopback interface |
+| `::` | Unspecified address | IPv6 equivalent of `0.0.0.0`; a service using it listens on all configured addresses |
+| `::/0` | Default route | IPv6 equivalent of `0.0.0.0/0` — matched when no more specific route exists |
+| `2000::/3` | Global unicast addresses | "Normal" routable IPv6 addresses, allocated by IANA (`2000::/16` – `3fff::/16`) |
+| `fd00::/8` | Unique local addresses (RFC 4193) | Closest IPv6 equivalent to RFC 1918 private ranges; self-allocated (randomly pick a `/48`), not usable on the public Internet |
+| `fe80::/10` | Link-local addresses | Auto-configured on every interface; usable only on the local link (`fe80::/64`) |
+| `ff00::/8` | Multicast | IPv6 equivalent of `224.0.0.0/4`; IPv6 has **no broadcast address**, so multicast fills that role |
+
+- **Two reserved interface IDs** cannot be used as a normal host address on a subnet:
+  - The all-zeros ID `0000:0000:0000:0000` ("subnet router anycast") — e.g. on `2001:db8::/64`, the anycast address is `2001:db8::`.
+  - The range `fdff:ffff:ffff:ff80` through `fdff:ffff:ffff:ffff`.
+
+### Link-local addresses
+- Every IPv6 interface **automatically** configures a link-local address on `fe80::/64` — unroutable, used only to talk to other hosts on the same local link.
+- In **RHEL 9**, NetworkManager generates a **random but stable** interface ID (RFC 7217 algorithm) rather than deriving it from the MAC address (which would leak hardware identity/privacy info). Controlled by the `ipv6.addr-gen-mode` setting (default: `stable-privacy`).
+- IPv6 Privacy Extensions (RFC 4941) are a related but separate mechanism, **disabled by default**.
+- The link-local address is **always kept** by the interface, even after a routable address is assigned manually or automatically.
+
+```bash
+ip addr show dev eth0
+# inet 10.42.0.1/16 ... scope global eth0
+# inet6 fe80::7418:cf98:c742:3681/64 scope link noprefixroute
+
+ip -br addr show dev eth0     # -br = brief listing
+# eth0    UP    10.42.0.1/16 fe80::7418:cf98:c742:3681/64
+```
+
+### Multicast
+- **Multicast**: one system sends to a special address; multiple systems that have "subscribed"/announced interest receive it (unlike broadcast, which reaches every host on the subnet and isn't routable beyond it). Multicast packets *can* be routed to other subnets if intermediary routers support it.
+- IPv6 has **no broadcast address** at all — multicast fills that role.
+- `ff02::1` = the **all-nodes** link-local multicast address (behaves like a broadcast, reaches all nodes on the link).
+- Link-scope multicast addresses (`ff02::/8`) must be given with a **scope/zone identifier**, same as link-local addresses (e.g. `ff02::1%ens3`).
+
+```bash
+ping6 ff02::1%ens3
+# PING ff02::1%ens3(ff02::1) 56 data bytes
+# 64 bytes from fe80::211:22ff:feaa:bbcc: icmp_seq=1 ttl=64 time=0.072 ms
+# 64 bytes from fe80::200:aaff:fe33:2211: icmp_seq=1 ttl=64 time=102 ms (DUP!)
+```
+> If the interface/scope identifier is omitted when pinging a link-local or `ff02::/8` address, you get: `connect: Invalid argument`.
+
+---
+
+## 12.6 IPv6 Address Configuration
+
+IPv6 supports **manual (static)** configuration plus **two** dynamic methods:
+
+| Method | How it works |
+|---|---|
+| **DHCPv6** | No broadcast in IPv6, so the host sends a request from its link-local address to UDP port **547** on the `ff02::1:2` **all-dhcp-servers** multicast group. A listening DHCPv6 server replies on UDP port **546** to the client's link-local address. RHEL 9's `dhcp` package can act as a DHCPv6 server. |
+| **SLAAC** (Stateless Address Autoconfiguration) | The host configures its `fe80::/64` link-local address, then sends a **router solicitation** to the `ff02::2` **all-routers** multicast group. A local IPv6 router replies with the subnet's network prefix (a **router advertisement**), which the host combines with a constructed interface ID. Routers periodically re-send advertisements to confirm/update. RHEL 9's `radvd` package lets a RHEL box act as this kind of router. |
+
+> **Important:** A RHEL 9 system configured for **dynamic IPv4 via DHCP** is typically also configured for **dynamic IPv6 via SLAAC**. Because of this, a host might unexpectedly pick up *additional* IPv6 addresses if a new IPv6 router shows up on the network. Some deployments combine SLAAC (for the address) with DHCPv6 (for extra options like DNS servers/search domains).
+
+---
+
+## 12.7 Hostnames and IP Addresses
+
+- Humans prefer hostnames; Linux performs **name resolution** to map a hostname ⇄ IP address.
+- **Static/local method**: entries in each system's **`/etc/hosts`** file — must be manually kept in sync across every server that needs them.
+- **DNS (Domain Name System)**: a distributed network of servers providing name-resolution mappings. Requires the host to know a **nameserver** to query (doesn't need to be on the same subnet, just reachable). Nameserver config typically comes from DHCP, or is set statically in **`/etc/resolv.conf`**.
+
+*(Full configuration/testing details are covered in §12.12.)*
+
+---
+
+## 12.8 Validate Network Configuration
+
+### List network interfaces
+```bash
+ip link show
+# 1: lo: <LOOPBACK,UP,LOWER_UP> ...
+#     link/loopback 00:00:00:00:00:00 ...
+# 2: ens3: <BROADCAST,MULTICAST,UP,LOWER_UP> ...
+#     link/ether 52:54:00:00:00:0a brd ff:ff:ff:ff:ff:ff
+# 3: ens4: <BROADCAST,MULTICAST,UP,LOWER_UP> ...
+#     link/ether 52:54:00:00:00:1e brd ff:ff:ff:ff:ff:ff
+```
+- `lo` = loopback device (connects the server to itself).
+- The **MAC address** (after `link/ether`) is how you identify which physical/virtual card corresponds to which interface name.
+
+### Display IP addresses
+```bash
+ip addr show ens3
+# 2: ens3: <BROADCAST,MULTICAST,UP,LOWER_UP> ... state UP          ❶ active interface = UP
+#     link/ether 52:54:00:00:00:0b brd ff:ff:ff:ff:ff:ff            ❷ MAC (hardware) address
+#     inet 192.0.2.2/24 brd 192.0.2.255 scope global ens3           ❸ IPv4 address + prefix + scope
+#     inet6 2001:db8:0:1:5054:ff:fe00:b/64 scope global             ❹ IPv6 address, global scope (normally used)
+#     inet6 fe80::5054:ff:fe00:b/64 scope link                      ❺ IPv6 link-local address (local-link only)
+```
+- A single interface can carry **multiple** IPv4 and/or IPv6 addresses at once.
+
+### Display performance/interface statistics
+```bash
+ip -s link show ens3
+# RX: bytes packets errors dropped overrun mcast
+# TX: bytes packets errors dropped carrier collsns
+```
+- Useful for spotting network problems — errors, drops, overruns, collisions.
+
+### Verify connectivity — `ping` / `ping6`
+```bash
+ping -c3 192.0.2.254          # -c3 = send exactly 3 packets, then stop
+ping6 2001:db8:0:1::1         # IPv6 version of ping
+```
+- Without `-c`, `ping` runs until `Ctrl+C`.
+- Other hosts on the same link can also be reached via their **link-local** address, e.g.:
+```bash
+ssh fe80::f482:dbff:fe25:6a9f%ens4     # note the %interface scope suffix required for link-local
+```
+
+### Describe the routing table
+```bash
+ip route
+# default via 192.0.2.254 dev ens3 proto static metric 1024
+# 192.0.2.0/24 dev ens3 proto kernel scope link src 192.0.2.2
+# 10.0.0.0/8 dev ens4 proto kernel scope link src 10.0.0.11
+
+ip -6 route          # IPv6 routing table
+```
+- Directly-attached networks route straight out their device; everything else falls to the `default` route.
+
+### Trace traffic routes
+```bash
+tracepath access.redhat.com     # shows each hop (router) between source & destination
+tracepath6 2001:db8:0:2::451    # IPv6 version
+traceroute -6 HOST              # traceroute's IPv6 equivalent
+```
+- Both `traceroute`/`tracepath` use **UDP** packets by default (many networks block UDP/ICMP); `traceroute` also supports ICMP (`-I`) or TCP (`-T`) probing.
+- Output shows **round-trip time (RTT)** and MTU changes per hop; `asymm` means outbound and return paths differ (asymmetric routing).
+- `traceroute` is often **not installed by default**; `tracepath`/`tracepath6` usually are.
+
+---
+
+## 12.9 Troubleshoot Routers, Ports & Services
+
+- TCP/UDP services listen on **sockets** (IP address + protocol + port). Standard port names are in **`/etc/services`**.
+- **`ss`** displays socket statistics — the modern replacement for the older **`netstat`** (from `net-tools`, not always installed).
+
+```bash
+ss -ta
+# State   Recv-Q Send-Q Local Address:Port      Peer Address:Port
+# LISTEN  0      128    *:ssh                   *:*                 ❶ listening on ALL IPv4 addrs
+# LISTEN  0      100    127.0.0.1:smtp          :                   ❷ listening only on IPv4 loopback
+# ESTAB   0      0      172.25.250.10:ssh       172.25.254.254:...  ❸ established connection
+# LISTEN  0      128    :::ssh                  :::*                ❹ listening on ALL IPv6 addrs
+# LISTEN  0      100    ::1:smtp                :::*                ❺ listening only on IPv6 loopback
+```
+- `*` = "all" for IPv4 addresses/ports; `::` = "all" for IPv6 interfaces.
+
+**Options for `ss` / `netstat`:**
+| Option | Meaning |
+|---|---|
+| `-n` | Show numbers instead of names for interfaces/ports |
+| `-t` | Show TCP sockets |
+| `-u` | Show UDP sockets |
+| `-l` | Show only listening sockets |
+| `-a` | Show all (listening + established) sockets |
+| `-p` | Show the process using each socket |
+| `-A inet` | Active connections only, `inet` family (ignores UNIX domain sockets); for `ss` this covers both IPv4 & IPv6, but for `netstat` only IPv4 (`netstat -A inet6` for IPv6, `netstat -46` for both) |
+
+---
+
+## 12.10 Configure Networking with `nmcli`
+
+### The NetworkManager service
+- **NetworkManager** monitors and manages the system's network settings; it's the recommended way to configure networking (CLI via `nmcli`, GUI via a Notification Area applet in GNOME).
+- Manages two kinds of objects:
+  - **Device** — a physical or virtual network interface.
+  - **Connection** (aka **network profile**) — a named collection of settings for a single device. A device can have *multiple* saved connections but only *one active* at a time (e.g. a laptop might have a static "work" profile and a DHCP+VPN "home" profile for the same Wi-Fi card).
+- Connection profiles are stored under **`/etc/NetworkManager/system-connections/`**.
+
+> **Important:** Since RHEL 8, the old `ifcfg` format and `/etc/sysconfig/network-scripts/` directory are **deprecated** in favor of the INI-style key-file format stored in `/etc/NetworkManager/system-connections/`. Old `ifcfg` files are still recognized/loaded for compatibility.
+
+> 💡 `nmcli` object/action names can be **abbreviated** to the shortest string that's still unambiguous, e.g. `nmcli device disconnect` → `nmcli dev dis`, `nmcli connection modify` → `nmcli con mod`.
+
+### View network information
+```bash
+nmcli dev status
+# DEVICE  TYPE      STATE         CONNECTION
+# eno1    ethernet  connected     eno1
+# ens3    ethernet  connected     static-ens3
+# eno2    ethernet  disconnected  --
+# lo      loopback  unmanaged     --
+
+nmcli con show                # list ALL connection profiles
+nmcli con show --active       # list only currently ACTIVE connections
+```
+
+### Add a network connection
+```bash
+# DHCP connection (IPv4 via DHCP, IPv6 via router advertisements)
+nmcli con add con-name eno2 type ethernet ifname eno2
+
+# Static IPv4 connection
+nmcli con add con-name eno3 type ethernet ifname eno3 \
+  ipv4.addresses 192.168.0.5/24 ipv4.gateway 192.168.0.254
+
+# Static IPv4 AND IPv6 in one connection
+nmcli con add con-name eno4 type ethernet ifname eno4 \
+  ipv6.addresses 2001:db8:0:1::c000:207/64 ipv6.gateway 2001:db8:0:1::1 \
+  ipv4.addresses 192.0.2.7/24 ipv4.gateway 192.0.2.1
+```
+- `con-name` sets the saved filename too — e.g. `con-name eno2` → `/etc/NetworkManager/system-connections/eno2.nmconnection`.
+- `nmcli con add` **fails** if the connection name already exists.
+
+### Manage (activate/deactivate) connections
+```bash
+nmcli con up static-ens3          # activate a connection (by NAME, not device)
+nmcli dev disconnect ens3          # disconnect the DEVICE — deactivates its connection
+```
+
+> **Important:** Use **`nmcli device disconnect`**, not `nmcli connection down`, to actually stop traffic. Because most connections have `autoconnect=yes`, `nmcli con down` deactivates the connection but NetworkManager **immediately reactivates it** if the device is still up and available (this is intentional — it keeps connections alive through brief outages). Disconnecting the *device* forces it down until the device reconnects.
+
+### Update connection settings
+- **Static** properties (admin-configured) live in `/etc/NetworkManager/system-connections/*.nmconnection`.
+- **Dynamic** properties (from DHCP) are not stored persistently.
+- `nmcli con show NAME` — lowercase settings = static/editable; UPPERCASE settings = active/temporary-in-use values.
+
+```bash
+nmcli con show static-ens3
+# connection.autoconnect: yes
+# ipv4.method: manual
+# ipv4.addresses: { ip = 192.168.0.2/24, gw = 192.168.0.254 }
+# ipv6.method: manual
+# ipv6.addresses: { ip = 2001:db8:0:1::7/64, gw = 2001:db8:0:1::1 }
+```
+
+```bash
+# Change IPv4 address/gateway, and enable autoconnect
+nmcli con mod static-ens3 ipv4.addresses 192.0.2.2/24 \
+  ipv4.gateway 192.0.2.254 connection.autoconnect yes
+
+# Change IPv6 address/gateway
+nmcli con mod static-ens3 ipv6.addresses 2001:db8:0:1::a00:1/64 \
+  ipv6.gateway 2001:db8:0:1::1
+```
+
+> **Important:** To convert a DHCP connection to static, change `ipv4.method` (or `ipv6.method`) from `auto`/`dhcp` to **`manual`**. Getting this wrong can leave the connection hanging/incomplete, or pulling an address from BOTH DHCP/SLAAC *and* your static config.
+
+**Multi-value settings** — use `+` or `-` in front of a setting name to *add*/*remove* one value from a list, instead of replacing the whole list:
+```bash
+nmcli con mod static-ens3 +ipv4.dns 2.2.2.2     # ADD a DNS server (doesn't wipe existing ones)
+```
+
+**Reload after manually editing config files:**
+```bash
+nmcli con reload           # reload ALL connection profiles from disk
+nmcli con reload eno2      # reload just one profile (eno2.nmconnection)
+```
+- Manual file edits are **not** applied automatically — NetworkManager must be told to reload. This lets you build up a complex config across several edits, then load it all at once when ready.
+
+### Delete a network connection
+```bash
+nmcli con del static-ens3     # disconnects the device AND removes the config file
+```
+
+### Permissions to modify NetworkManager settings
+- **`root`** can always change network configuration via `nmcli`.
+- Non-privileged users logged in on the **physical/virtual console** can usually also make most changes (assumes workstation/laptop use case).
+- Non-privileged users connecting via **`ssh`** must switch to `root` to change network settings.
+
+```bash
+nmcli gen permissions
+# org.freedesktop.NetworkManager.network-control   yes | auth | no
+```
+- `yes` = always allowed, `auth` = allowed after authenticating (e.g. via polkit), `no` = not allowed.
+
+### Useful `nmcli` commands — quick table
+| Command | Purpose |
+|---|---|
+| `nmcli dev status` | Show NetworkManager status of all interfaces |
+| `nmcli con show` | List all connections |
+| `nmcli con show NAME` | List current settings for a connection |
+| `nmcli con add con-name NAME ...` | Add and name a new connection profile |
+| `nmcli con mod NAME ...` | Modify a connection's settings |
+| `nmcli con reload` | Reload config files after manual editing |
+| `nmcli con up NAME` | Activate a connection |
+| `nmcli dev dis DEV` | Disconnect an interface (deactivates its connection) |
+| `nmcli con del NAME` | Delete a connection and its config file |
+
+---
+
+## 12.11 Edit Network Configuration Files
+
+- Connection profiles use the **INI-style key file format**: `[section]` groups containing `key=value` pairs, one property per line — generally readable enough to hand-edit (e.g. `192.168.0.1/24` instead of raw integer arrays).
+- Recommended workflow is still `nmcli`, but manual edits are supported — **always run `nmcli con reload`** afterward so NetworkManager picks up the change.
+
+### Comparison: `nmcli con mod` setting ↔ key-file equivalent
+| `nmcli con mod` setting | `*.nmconnection` file | Effect |
+|---|---|---|
+| `ipv4.method manual` | `[ipv4]` / `method=manual` | Static IPv4 |
+| `ipv4.method auto` | `[ipv4]` / `method=auto` | DHCPv4 (no static addr until DHCP responds) |
+| `ipv4.addresses 192.0.2.1/24` | `[ipv4]` / `address1=192.0.2.1/24` | Static IPv4 addr/prefix (`address2`, `address3`... for more) |
+| `ipv4.gateway 192.0.2.254` | `[ipv4]` / `gateway=192.0.2.254` | Default gateway |
+| `ipv4.dns 8.8.8.8` | `[ipv4]` / `dns=8.8.8.8` | Nameserver written into `/etc/resolv.conf` |
+| `ipv4.dns-search example.com` | `[ipv4]` / `dns-search=example.com` | `search` directive in `/etc/resolv.conf` |
+| `ipv4.ignore-auto-dns true` | `[ipv4]` / `ignore-auto-dns=true` | Ignore DHCP-provided DNS servers |
+| `ipv6.method manual` | `[ipv6]` / `method=manual` | Static IPv6 |
+| `ipv6.method auto` | `[ipv6]` / `method=auto` | SLAAC (router advertisements) |
+| `ipv6.method dhcp` | `[ipv6]` / `method=dhcp` | DHCPv6 only, no SLAAC |
+| `ipv6.addresses 2001:db8::a/64` | `[ipv6]` / `address1=2001:db8::a/64` | Static IPv6 addr/prefix |
+| `ipv6.gateway 2001:db8::1` | `[ipv6]` / `gateway=2001:db8::1` | Default gateway |
+| `ipv6.dns ...` / `ipv6.dns-search ...` / `ipv6.ignore-auto-dns true` | `[ipv6]` equivalents | Same idea as the IPv4 versions |
+| `connection.autoconnect yes` | `[connection]` / `autoconnect=true` | Auto-activate at boot |
+| `connection.id NAME` | `[connection]` / `id=NAME` | The connection's display name |
+| `connection.interface-name ens3` | `[connection]` / `interface-name=ens3` | Bind connection to a named interface |
+| `802-3-ethernet.mac-address ...` | `[802-3-ethernet]` / `mac-address=` | Bind connection to a specific MAC address instead |
+
+### Where profiles are stored
+| Directory | Purpose |
+|---|---|
+| `/etc/NetworkManager/system-connections/` | **Persistent** profiles created/edited by the admin |
+| `/run/NetworkManager/system-connections/` | **Temporary** profiles — wiped on reboot |
+| `/usr/lib/NetworkManager/system-connections/` | **Predeployed, immutable** profiles; edited profiles get copied to persistent/temp storage |
+
+### Sample static-IPv4 connection file
+```ini
+[connection]
+id=Main eth0
+uuid=27afa607-ee36-43f0-b8c3-9d245cdc4bb3
+type=802-3-ethernet
+autoconnect=true
+
+[ipv4]
+method=auto
+
+[802-3-ethernet]
+mac-address=00:23:5a:47:1f:71
+```
+
+**IPv4 config-option cheat sheet (key-file form):**
+| Static | Dynamic | Either |
+|---|---|---|
+| `[ipv4]` `address1=172.25.0.10/24` `gateway=172.25.0.254` `dns=172.25.254.254` | `method=auto` | `[connection]` `interface-name=ens3` `id=Main eth0` `autoconnect=true` `uuid=...` `type=ethernet` |
+
+### After manually editing a config file
+```bash
+chown root:root /etc/NetworkManager/system-connections/"Main eth0.nmconnection"
+chmod 600 /etc/NetworkManager/system-connections/"Main eth0.nmconnection"
+
+nmcli con reload                    # tell NetworkManager to re-read the file
+nmcli con up "static-ens3"          # activate it (needed if autoconnect=false)
+```
+
+---
+
+## 12.12 Configure Hostnames and Name Resolution
+
+### The system hostname
+```bash
+hostname                     # display or TEMPORARILY change the fully-qualified hostname
+hostname testname            # temporary — lost on reboot, does NOT touch /etc/hostname
+```
+- The **static** hostname is stored in **`/etc/hostname`**. Set/view it with **`hostnamectl`**:
+```bash
+hostnamectl set-hostname host.example.com
+hostnamectl status
+# Static hostname: host.example.com
+# ...
+cat /etc/hostname
+# host.example.com
+```
+- If `/etc/hostname` doesn't exist, the hostname is instead set via a **reverse DNS query** when an address is assigned to an interface (shown as a **Transient hostname** in `hostnamectl status` until a static one is configured).
+
+> **Important:** In RHEL 7+, the static hostname lives in `/etc/hostname`. (RHEL 6 and earlier stored it as a variable inside `/etc/sysconfig/network` instead.)
+
+### Name resolution basics — the stub resolver
+- Converts hostnames ⇄ IP addresses. Lookup order/behavior is driven by **`/etc/nsswitch.conf`**; by default it checks **`/etc/hosts`** first.
+```bash
+cat /etc/hosts
+# 127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4
+# ::1         localhost localhost.localdomain localhost6 localhost6.localdomain6
+# 172.25.254.254 classroom.example.com
+```
+- Test hostname resolution against `/etc/hosts` specifically:
+```bash
+getent hosts classroom.example.com
+# 172.25.254.254 classroom.example.com
+```
+
+### DNS resolver configuration — `/etc/resolv.conf`
+| Directive | Meaning |
+|---|---|
+| `search` | List of domain names to try appended to a short (unqualified) hostname. `search` and `domain` shouldn't both be set — if they are, only the last one in the file takes effect. |
+| `nameserver` | IP of a DNS server to query. Up to **three** `nameserver` lines can be given as backups. |
+
+```bash
+cat /etc/resolv.conf
+# Generated by NetworkManager
+domain example.com
+search example.com
+nameserver 172.25.254.254
+```
+- NetworkManager **auto-generates** `/etc/resolv.conf` from each active connection's DNS settings — edit connections with `nmcli`, don't hand-edit `resolv.conf` directly if it will get overwritten.
+
+```bash
+nmcli con mod ID ipv4.dns IP         # REPLACES existing DNS server list with the new one
+nmcli con mod ID +ipv4.dns IP        # ADDS one DNS server without removing others
+nmcli con mod static-ens3 +ipv6.dns 2001:4860:4860::8888   # add an IPv6 DNS server
+```
+> 💡 On a dual-stack system, keep at least one IPv4-reachable **and** one IPv6-reachable nameserver listed, in case of issues with either stack.
+
+> **Important:** DHCP automatically rewrites `/etc/resolv.conf` on interface start unless told not to. To stop DHCP-provided DNS servers from overwriting your manual settings:
+```bash
+nmcli con mod "static-ens3" ipv4.ignore-auto-dns yes
+```
+
+### Test DNS name resolution
+```bash
+host classroom.example.com
+# classroom.example.com has address 172.25.254.254
+
+host 172.25.254.254
+# 254.254.25.172.in-addr.arpa domain name pointer classroom.example.com.
+
+dig classroom.example.com
+# ;; ANSWER SECTION:
+# classroom.example.com.  85326  IN  A  172.25.254.254
+
+getent hosts classroom.example.com     # tests /etc/hosts specifically (not DNS)
+```
+- **`host`** and **`dig`** query DNS directly and do **not** consult `/etc/hosts`.
+- **`getent hosts`** goes through the full stub-resolver chain (as configured in `nsswitch.conf`), so it *does* pick up `/etc/hosts` entries.
+
+---
+
+## 12.13 Quick Reference: Networking Commands
+
+| Command | Purpose |
+|---|---|
+| `ip link show` | List network interfaces (name, state, MAC address) |
+| `ip addr show [DEV]` | Show IPv4/IPv6 addresses on interface(s) |
+| `ip -br addr` | Brief address listing |
+| `ip -s link show DEV` | Show RX/TX statistics for an interface |
+| `ip route` / `ip -6 route` | Show the IPv4 / IPv6 routing table |
+| `ping -cN HOST` / `ping6 HOST` | Test IPv4 / IPv6 connectivity |
+| `tracepath HOST` / `tracepath6 HOST` | Trace the hop-by-hop path to a host |
+| `traceroute [-I\|-T] [-6] HOST` | Same idea; supports ICMP/TCP probing |
+| `ss -ta` / `ss -lt` | Show TCP sockets / listening TCP sockets |
+| `nmcli dev status` | Device status summary |
+| `nmcli con show [--active]` | List (active) connections |
+| `nmcli con add ...` | Create a new connection profile |
+| `nmcli con mod NAME setting value` | Modify a connection setting |
+| `nmcli con up / dev dis` | Activate a connection / disconnect a device |
+| `nmcli con del NAME` | Delete a connection |
+| `nmcli con reload [NAME]` | Reload profile(s) from disk after manual edits |
+| `nmcli gen permissions` | Show your NetworkManager permission level |
+| `hostname` | Show/temporarily set hostname |
+| `hostnamectl set-hostname NAME` | Set the persistent static hostname |
+| `hostnamectl status` | Show hostname + system info |
+| `getent hosts NAME` | Resolve a name via the full resolver chain (incl. `/etc/hosts`) |
+| `host NAME` / `dig NAME` | Query DNS directly |
+
+---
+
+## Quiz — Describe Networking Concepts (with Answers)
+
+1. What is the size, in bits, of an IPv4 address? → **32**
+2. Which term determines how many leading bits in the IP address contribute to its network address? → **netmask**
+3. Which address represents a valid IPv4 *host* address on the `192.168.1.0/24` network? → **192.168.1.188** (`.0` = network addr, `.255` = broadcast addr, `.256` is invalid)
+4. Which number is the size, in bits, of an IPv6 address? → **128**
+5. Which address does **not** represent a valid IPv6 address? → **`2001:db8::7::2`** (uses `::` twice — only ONE `::` is allowed per address)
+6. Which term refers to the ability of one system to send traffic to a special IP address that multiple systems receive? → **multicast**
