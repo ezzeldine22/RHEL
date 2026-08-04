@@ -1,10 +1,10 @@
-# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–12)
+# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–14)
 
 ---
 
 # Table of Contents
 
-- [RHEL 9 / Linux Fundamentals — Revision Notes](#rhel-9--linux-fundamentals--revision-notes-chapters-112)
+- [RHEL 9 / Linux Fundamentals — Revision Notes](#rhel-9--linux-fundamentals--revision-notes-chapters-114)
   - [1. Why Linux / Architecture](#1-why-linux--architecture)
   - [2. Accessing the Command Line](#2-accessing-the-command-line)
   - [3. Linux Filesystem Hierarchy](#3-linux-filesystem-hierarchy)
@@ -103,6 +103,24 @@
   - [12.13 Quick Reference: Networking Commands](#1213-quick-reference-networking-commands)
 
 - [Quick Recap — Your Own Notes (Consolidated)](#quick-recap--your-own-notes-consolidated)
+
+- [Chapter 13 — Manage Compressed Tar Archives & Secure File Transfer](#chapter-13--manage-compressed-tar-archives--secure-file-transfer)
+  - [13.1 Managing Compressed TAR Archives](#131-managing-compressed-tar-archives)
+  - [13.2 Creating a Compressed Archive](#132-creating-a-compressed-archive)
+  - [13.3 Compress and Extract Files Using gzip, bzip2, and xz](#133-compress-and-extract-files-using-gzip-bzip2-and-xz-independently)
+  - [13.4 Transferring Files Using Secure Copy — `scp`](#134-transferring-files-using-secure-copy--scp)
+  - [13.5 Transferring Files Using the Secure File Transfer Program — `sftp`](#135-transferring-files-using-the-secure-file-transfer-program--sftp)
+
+- [Chapter 14 — Installing and Managing Software Packages (RPM & YUM/DNF)](#chapter-14--installing-and-managing-software-packages-rpm--yumdnf)
+  - [14.1 Explaining and Investigating RPM Software Packages](#141-explaining-and-investigating-rpm-software-packages)
+  - [14.2 Examining RPM Packages — the `rpm` Query Commands](#142-examining-rpm-packages--the-rpm-query-commands)
+  - [14.3 Installing RPM Packages with the `rpm` Command](#143-installing-rpm-packages-with-the-rpm-command)
+  - [14.4 What Are YUM Repositories?](#144-what-are-yum-repositories)
+  - [14.5 Finding Software with YUM](#145-finding-software-with-yum)
+  - [14.6 Getting Package Details, Locating Providers, and Installing with YUM](#146-getting-package-details-locating-providers-and-installing-with-yum)
+  - [14.7 Updating, Removing, and Summarizing Software Packages with YUM](#147-updating-removing-and-summarizing-software-packages-with-yum)
+  - [14.8 Quick Reference: Summary of RPM Query Commands](#148-quick-reference-summary-of-rpm-query-commands)
+  - [14.9 Quick Reference: Summary of YUM Commands](#149-quick-reference-summary-of-yum-commands)
 
 
 ## 1. Why Linux / Architecture
@@ -2464,7 +2482,7 @@ nmcli gen permissions
 | `nmcli con reload` | Reload config files after manual editing |
 | `nmcli con up NAME` | Activate a connection |
 | `nmcli dev dis DEV` | Disconnect an interface (deactivates its connection) |
-| `nmcli con del NAME` | Delete a connection and its config file |
+| `nmcli con del NAME` | Delete a connection |
 
 ---
 
@@ -2649,3 +2667,604 @@ getent hosts classroom.example.com     # tests /etc/hosts specifically (not DNS)
 4. Which number is the size, in bits, of an IPv6 address? → **128**
 5. Which address does **not** represent a valid IPv6 address? → **`2001:db8::7::2`** (uses `::` twice — only ONE `::` is allowed per address)
 6. Which term refers to the ability of one system to send traffic to a special IP address that multiple systems receive? → **multicast**
+
+---
+---
+
+# Chapter 13 — Manage Compressed Tar Archives & Secure File Transfer
+
+## 13.1 Managing Compressed TAR Archives
+
+- Archiving and compressing files is useful when **creating backups** and **transferring data across a network**.
+- One of the oldest and most common commands for creating and working with backup archives is **`tar`** ("tape archive").
+
+### Options of the `tar` command
+
+The `tar` command expects one of the three following primary options:
+
+| Option | Description |
+|---|---|
+| `-c`, `--create` | Create a new archive |
+| `-x`, `--extract` | Extract from an existing archive |
+| `-t`, `--list` | List the table of contents of an archive |
+
+```bash
+ls -l
+# -rw-r--r--. 1 root root 25159680 Dec  3 15:37 etc_backup_20221203.tar
+ls -lh
+# -rw-r--r--. 1 root root      24M Dec  3 15:37 etc_backup_20221203.tar
+
+du /etc          # per-subdirectory disk usage of /etc, ends with a total
+du -s /etc        # -s = summarize, show only the grand total
+```
+
+> 💡 A `.tar` archive is **not compressed** by itself — it just bundles files/directories together. That's why `etc_backup_20221203.tar` (24M) is close in size to the actual `/etc` directory content; compression is a separate step (§13.2).
+
+### Archiving files and directories
+
+```bash
+# Creates archive.tar containing file1, file2, and file3 (short options)
+[user@host ~]$ tar -cf archive.tar file1 file2 file3
+
+# Same command using long-version options
+[user@host ~]$ tar --file=archive.tar --create file1 file2 file3
+
+# Create /root/etc.tar with the /etc directory as content, as user root
+[root@host ~]# tar -cf /root/etc.tar /etc
+```
+
+> `-f` (`--file`) specifies the archive filename and is required in nearly every `tar` invocation — it tells `tar` which file to operate on.
+
+## 13.2 Creating a Compressed Archive
+
+The `tar` command supports **three compression methods**: `gzip`, `bzip2`, and `xz`.
+
+| Option | Description |
+|---|---|
+| `-z`, `--gzip` | Use gzip compression (`.tar.gz`) |
+| `-j`, `--bzip2` | Use bzip2 compression (`.tar.bz2`). bzip2 typically achieves a **better** compression ratio than gzip |
+| `-J`, `--xz` | Use xz compression (`.tar.xz`). xz typically achieves a **better** compression ratio than bzip2 |
+
+```bash
+tar -czf etc_backup.tar.gz  etc     # create + gzip in one step
+tar -cjf etc_backup.tar.bz2 etc     # create + bzip2 in one step
+tar -cJf etc_backup.tar.xz  etc     # create + xz in one step
+```
+
+**Worked example — comparing compressed sizes of the same `/etc` directory (~27M uncompressed):**
+
+| File | Size |
+|---|---|
+| `etc` (original directory) | 27M |
+| `etc_backup_20221203.tar` (uncompressed tar) | 24M |
+| `etc_backup.tar.gz` | 5.6M |
+| `etc_backup.tar.bz2` | 4.8M |
+| `etc_backup.tar.xz` | 4.1M |
+
+> ⚠️ **Key insight:** `xz` compresses the smallest, `bzip2` is in the middle, `gzip` compresses the least — but the ordering **reverses** for speed (see below). There's always a compression-ratio vs. speed trade-off.
+
+### Extracting a compressed archive
+
+```bash
+tar -xzf etc_backup.tar.gz     # extract a gzip-compressed tar
+tar -xjf etc_backup.tar.bz2    # extract a bzip2-compressed tar
+tar -xJf etc_backup.tar.xz     # extract an xz-compressed tar
+```
+
+> 💡 Mnemonic: the **letter used to create** (`z`/`j`/`J`) is the **same letter used to extract** — only the `-c` (create) swaps for `-x` (extract).
+
+## 13.3 Compress and Extract Files Using `gzip`, `bzip2`, and `xz` Independently
+
+Additionally, **`gzip`, `bzip2`, and `xz`** can be used **independently** to compress single files (not just `.tar` archives):
+
+```bash
+gzip etc.tar        # produces etc.tar.gz, REMOVES the original etc.tar
+bzip2 abc.tar         # produces abc.tar.bz2, REMOVES the original abc.tar
+xz myarchive.tar       # produces myarchive.tar.xz, REMOVES the original
+```
+
+The corresponding commands to **decompress** are **`gunzip`, `bunzip2`, and `unxz`**:
+
+```bash
+gunzip etc.tar.gz         # restores etc.tar, REMOVES etc.tar.gz
+bunzip2 abc.tar.bz2         # restores abc.tar, REMOVES abc.tar.bz2
+unxz myarchive.tar.xz         # restores myarchive.tar, REMOVES myarchive.tar.xz
+```
+
+> ⚠️ Both compressing and decompressing with these standalone tools are **destructive by default** — the source file is replaced by the output file (no `.tar` + `.tar.gz` coexisting). If a same-named target already exists (e.g. `etc.tar` still present when you `bunzip2 etc.tar.bz2`), the command **fails**:
+> ```
+> bunzip2: Output file etc.tar already exists.
+> ```
+> Remove or rename the conflicting file first (`rm -rf etc.tar`) before decompressing.
+
+### Timing comparison — `gzip` vs `bzip2` vs `xz` (same ~27M `etc.tar`)
+
+Using the `time` command to measure wall-clock compression speed:
+
+| Tool | `real` time | Resulting size |
+|---|---|---|
+| `gzip` | ~0.66s | 5.5M |
+| `bzip2` | ~1.8s | 4.8M |
+| `xz` | ~9.2s | 4.1M |
+
+```bash
+time gzip etc.tar
+# real    0m0.659s
+
+tar -cf etc.tar etc     # (re-create the .tar first, since gzip consumed the old one)
+time bzip2 etc.tar
+# real    0m1.824s
+
+tar -cf etc.tar etc
+time xz etc.tar
+# real    0m9.244s
+```
+
+> ⚠️ **Speed vs. ratio trade-off:** `gzip` is fastest but compresses least; `xz` compresses smallest but is by far the slowest (~14x slower than gzip in this test); `bzip2` sits in between on both axes. Choose based on whether CPU time or storage/bandwidth is the bigger constraint.
+
+## 13.4 Transferring Files Using Secure Copy — `scp`
+
+- The **Secure Copy** command, **`scp`**, part of the OpenSSH suite, copies files from a remote system to the local system, or from the local system to a remote system.
+- Traffic is encrypted the same way as a normal `ssh` session.
+
+**Copy a local file to a remote system:**
+```bash
+[user@host ~]$ scp /etc/yum.conf /etc/hosts remoteuser@remotehost:/home/remoteuser
+```
+- Copies the local `/etc/yum.conf` and `/etc/hosts` files to the remote user's home directory on `remotehost`.
+
+```bash
+[root@client Desktop]# scp etc.tar karim@192.168.220.129:/root
+# The authenticity of host '192.168.220.129 (192.168.220.129)' can't be established.
+# ED25519 key fingerprint is SHA256:...
+# Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+# Warning: Permanently added '192.168.220.129' to the list of known hosts.
+# karim@192.168.220.129's password:
+```
+- As with `ssh`, the **first-time connection** prompts to confirm/accept the remote host's key fingerprint (stored afterward in `~/.ssh/known_hosts`).
+
+```bash
+[root@client Desktop]# scp etc.tar root@192.168.220.129:/root
+root@192.168.220.129's password:
+etc.tar                                    100%   24MB  45.1MB/s   00:00
+```
+- `scp` shows a **progress bar**: percentage complete, bytes transferred, transfer speed, and estimated time remaining.
+
+**Copy a file FROM a remote system to the local filesystem:**
+```bash
+[user@host ~]$ scp remoteuser@remotehost:/etc/hostname /home/user
+```
+- Copies `/etc/hostname` on `remotehost` down to the local `/home/user` directory.
+
+```bash
+[root@client Desktop]# scp root@192.168.220.129:/root/date.txt .
+root@192.168.220.129's password:
+# downloads date.txt into the CURRENT local directory (.)
+```
+
+**Copy a whole directory tree recursively — `-r`:**
+```bash
+[user@host ~]$ scp -r root@remoteuser:/var/log /tmp
+```
+- Recursively copies the remote `/var/log` directory down to the local `/tmp/` directory.
+
+```bash
+[root@client Desktop]# scp -r etc root@192.168.220.129:/root
+root@192.168.220.129's password:
+# recursively uploads the LOCAL etc/ directory (all files/subdirs) to the remote /root
+```
+
+> 💡 Without `-r`, attempting to `scp` a directory fails — `scp` only copies individual files unless told to recurse.
+
+## 13.5 Transferring Files Using the Secure File Transfer Program — `sftp`
+
+- To **interactively** upload or download files from an SSH server, use the **Secure File Transfer Program**, **`sftp`**.
+- A session with the `sftp` command uses the same secure authentication mechanism and encrypted data transfer as `ssh`/`scp`, but drops you into an **interactive shell-like prompt** instead of running a single command.
+
+```bash
+[user@host ~]$ sftp remoteuser@remotehost
+remoteuser@remotehost's password: password
+Connected to remotehost.
+sftp>
+```
+
+```bash
+[root@client Desktop]# sftp root@192.168.220.129
+root@192.168.220.129's password:
+Connected to 192.168.220.129.
+sftp>
+```
+
+### Key `sftp` interactive commands
+
+| Command | Purpose |
+|---|---|
+| `pwd` | Show the **remote** working directory |
+| `lpwd` | Show the **local** working directory |
+| `ls` | List files in the **remote** working directory |
+| `lls` | List files in the **local** working directory |
+| `cd` / `lcd` | Change **remote** / **local** working directory |
+| `get FILE` | Download `FILE` from the remote system to the local working directory |
+| `put FILE` | Upload `FILE` from the local system to the remote working directory |
+| `help` / `?` | List available `sftp` commands |
+| `exit` / `bye` / `quit` | Close the `sftp` session |
+
+```bash
+sftp> pwd
+Remote working directory: /root
+sftp> ls
+Cloud_Tools  Desktop  Dev  Documents  Downloads  Music  Pictures  Public
+Templates    Videos   anaconda-ks.cfg  backup_20221127_v2  date.txt
+error.txt    output.txt  passwd  etc  etc.tar
+sftp> lpwd
+Local working directory: /root/Desktop
+sftp> lls
+date.txt  etc  etc.tar
+
+sftp> put etc.tar
+Uploading etc.tar to /root/etc.tar
+etc.tar                                    100%   24MB  60.7MB/s   00:00
+
+sftp> get error.txt
+Fetching /root/error.txt to error.txt
+error.txt                                  100%    206  118.2KB/s   00:00
+```
+
+> 💡 The prefix `l` (as in `lpwd`, `lls`, `lcd`) always refers to the **local** side of the connection; the plain command (`pwd`, `ls`, `cd`) always refers to the **remote** side. `get` pulls a file down; `put` pushes a file up — same directionality as the `l`-prefixed commands (think of `sftp` as always operating from the "remote" perspective by default).
+
+---
+---
+
+# Chapter 14 — Installing and Managing Software Packages (RPM & YUM/DNF)
+
+## 14.1 Explaining and Investigating RPM Software Packages
+
+- RHEL and its derivatives package software as **RPM** (`.rpm`) files. RPM package filenames consist of **four elements** (plus the `.rpm` suffix):
+
+```
+coreutils - 8.30 - 4.el8 . x86_64 .rpm
+   │          │       │        │
+  Name     Version  Release   Arch
+```
+
+| Element | Meaning |
+|---|---|
+| **NAME** | One or more words describing the contents (e.g. `coreutils`) |
+| **VERSION** | The version number of the original upstream software (e.g. `8.30`) |
+| **RELEASE** | The release number of the *package* based on that version, set by the **packager** — who might not be the original software developer (e.g. `4.el8`) |
+| **ARCH** | The processor architecture the package was compiled for. `noarch` = contents are **not** architecture-specific; otherwise `x86_64` (64-bit Intel/AMD), `aarch64` (64-bit ARM), etc. |
+
+**Checking the local system's architecture and OS release:**
+```bash
+[root@server ~]# uname -a
+Linux server.iti.com 5.14.0-160.el9.x86_64 #1 SMP PREEMPT_DYNAMIC Thu Aug 25 20:41:37 EDT 2022 x86_64 x86_64 x86_64 GNU/Linux
+
+[root@server ~]# cat /etc/redhat-release
+Red Hat Enterprise Linux release 9.1 Beta (Plow)
+```
+- `uname -a` shows the kernel version and hardware architecture (repeated three times: hardware platform, processor type, and kernel's OS type — all `x86_64` here).
+- `/etc/redhat-release` shows the friendly distribution name/version.
+
+### Downloading an RPM package directly
+
+An RPM package can be fetched from a repository URL with `wget` before installing it manually:
+```bash
+[root@server ~]# wget https://dl.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/Packages/s/sysstat-12.5.4-3.el9.x86_64.rpm
+```
+
+## 14.2 Examining RPM Packages — the `rpm` Query Commands
+
+The **`rpm`** utility is a **low-level** tool that can get information about the contents of package files and already-installed packages.
+
+| Command | Task |
+|---|---|
+| `rpm -qa` | List **all** RPM packages currently installed |
+| `rpm -qf FILENAME` | Find out **what package provides** `FILENAME` |
+| `rpm -q NAME` | Display the version of `NAME` currently installed |
+| `rpm -qi NAME` | Get **detailed information** about the package |
+| `rpm -ql NAME` | List **all files** installed by the package |
+| `rpm -qc NAME` | List just the **configuration files** installed by the package |
+| `rpm -qd NAME` | List just the **documentation files** installed by the package |
+| `rpm -q --scripts NAME` | List shell scripts that run **before/after** the package is installed or removed |
+| `rpm -q --changelog NAME` | Show a short summary of the reason for a new package release |
+
+```bash
+rpm -qa                       # list every installed package
+rpm -qf /etc/passwd            # which package owns /etc/passwd?
+rpm -q yum                      # installed version of yum
+rpm -qi yum                      # detailed info about yum
+rpm -ql yum                       # files installed by yum
+rpm -qc yum                        # config files installed by yum
+rpm -qd yum                         # documentation files installed by yum
+rpm -q --scripts openssh-server      # pre/post install-removal scripts
+rpm -q --changelog yum                # changelog entries
+```
+
+> 💡 Add the **`-p`** option to any query to inspect a **package file** (`.rpm` on disk) **before installing it**, instead of an already-installed package — e.g. `rpm -qip mypackage.rpm`.
+
+## 14.3 Installing RPM Packages with the `rpm` Command
+
+The `rpm` command can also **install** an RPM package that has been downloaded to a local directory.
+
+| Option | Meaning |
+|---|---|
+| `-i` | Install package(s) |
+| `-v` | Verbosity — provide more detailed output |
+| `-h` | Show installation progress via hash marks (`####`) |
+
+```bash
+[root@host ~]# rpm -ivh wonderwidgets-1.0-4.x86_64.rpm
+Verifying...                          ################################## [100%]
+Preparing...                          ################################## [100%]
+Updating / installing...
+   1:wonderwidgets-1.0-4               ################################## [100%]
+```
+
+### Dependency failures
+
+`rpm` is a **low-level** tool — it does **not** automatically resolve or fetch missing dependencies from a repository. If a package needs libraries that aren't installed, the install **fails outright**:
+
+```bash
+[root@server ~]# rpm -ivh sysstat-12.5.4-3.el9.x86_64.rpm
+warning: sysstat-12.5.4-3.el9.x86_64.rpm: Header V4 RSA/SHA256 Signature, key ID 350d275d: NOKEY
+error: Failed dependencies:
+	libpcp.so.3()(64bit) is needed by sysstat-12.5.4-3.el9.x86_64
+	libpcp.so.3(PCP_3.22)(64bit) is needed by sysstat-12.5.4-3.el9.x86_64
+	libpcp_import.so.1()(64bit) is needed by sysstat-12.5.4-3.el9.x86_64
+	libpcp_import.so.1(PCP_IMPORT_1.0)(64bit) is needed by sysstat-12.5.4-3.el9.x86_64
+	libsensors.so.4()(64bit) is needed by sysstat-12.5.4-3.el9.x86_64
+```
+> ⚠️ This is exactly the problem **YUM/DNF** (§14.4) is designed to solve — it automatically resolves and installs dependencies from configured repositories.
+
+## 14.4 What Are YUM Repositories?
+
+- The low-level `rpm` command can install packages, but it is **not designed** to work with package repositories or resolve dependencies from multiple sources automatically.
+- **Yum** is designed to be a **better system** for managing RPM-based software installation and updates. The `yum` command allows you to install, update, remove, and get information about software packages **and their dependencies** (resolved automatically from configured repos).
+
+> 💡 In RHEL 8/9, `yum` is actually a compatibility wrapper/alias around **DNF** ("Dandified YUM") — running `man yum` redirects to the DNF command reference:
+> ```
+> YUM(8)                              DNF                              YUM(8)
+> NAME
+>        yum - redirecting to DNF Command Reference
+> SYNOPSIS
+>        dnf [options] <command> [<args>...]
+> DESCRIPTION
+>        DNF is the next upcoming major version of YUM, a package manager
+>        for RPM-based Linux distributions. It roughly maintains CLI
+>        compatibility with YUM and defines a strict API for extensions
+>        and plugins.
+> ```
+
+### Introduction to Application Stream
+
+RHEL 8+ splits its default repositories into **two main repositories**:
+
+| Repository | Contents |
+|---|---|
+| **BaseOS** | Concerns the **operating system** itself — the underlying, foundational packages (e.g. `kernel`, `bash`) |
+| **AppStream** | Contains **application modules** (versioned streams, e.g. `postgresql:9.6`, `postgresql:10`, `mariadb:10.3`) and **non-modular RPMs** (e.g. `bind`, `cmake`, `cups`, `gcc`) |
+
+> ⚠️ **Important:** **Both** `BaseOS` and `AppStream` are a **necessary part** of a Red Hat Enterprise Linux 9 system — a complete package set requires both repos configured/enabled.
+
+### Creating local YUM repositories (e.g. from mounted install media)
+
+```bash
+mount -o loop /dev/sr0 /media          # mount the installation ISO/DVD
+
+cd /media
+ls
+# AppStream  EFI  EULA  extra_files.json  GPL  images  isolinux
+# BaseOS     RPM-GPG-KEY-redhat-beta     RPM-GPG-KEY-redhat-release  media.repo
+
+ls AppStream/
+# Packages  repodata
+```
+
+Create `.repo` definition files under `/etc/yum.repos.d/`:
+```bash
+cd /etc/yum.repos.d/
+touch AppStream.repo BaseOS.repo
+vim AppStream.repo
+```
+
+**Sample `AppStream.repo` contents:**
+```ini
+[Local_AppStream]
+name="RHEL9 Local AppStream Repo"
+baseurl=file:///media/AppStream
+enabled=1
+gpgcheck=0
+```
+
+**Sample `BaseOS.repo` contents:**
+```ini
+[Local_BaseOS]
+name="RHEL9 BaseOS"
+baseurl=file:///media/BaseOS
+enabled=1
+gpgcheck=0
+```
+
+| Directive | Meaning |
+|---|---|
+| `[section]` | The repo's short **repo ID**, in brackets |
+| `name=` | Human-friendly repo description |
+| `baseurl=` | Location of the repo — can be `file://`, `http://`, `https://`, or `ftp://` |
+| `enabled=` | `1` = repo is active/used, `0` = repo is disabled |
+| `gpgcheck=` | `1` = verify package GPG signatures, `0` = skip signature verification (used here since it's local trusted media) |
+
+**Confirm the repos were picked up:**
+```bash
+yum repolist
+# Updating Subscription Management repositories.
+# Unable to read consumer identity
+#
+# This system is not registered with an entitlement server. You can use subscription-manager to register.
+#
+# repo id            repo name
+# Local_AppStream    RHEL9 Local AppStream Repo
+# Local_BaseOS       RHEL9 BaseOS
+```
+> 💡 The "not registered with an entitlement server" message is expected/harmless on an unregistered lab system — it's just Red Hat's subscription-manager reminding you it can't reach Red Hat's official CDN repos; your locally-defined repos still work fine.
+
+## 14.5 Finding Software with YUM
+
+```bash
+yum help              # displays usage information
+yum list 'http*'        # displays installed/available packages matching a glob pattern
+yum search all 'web server'   # lists packages by keyword found in name/summary/description fields
+```
+
+| Command | Purpose |
+|---|---|
+| `yum help` | Displays usage information |
+| `yum list` | Displays installed and available packages |
+| `yum search KEYWORD` | Lists packages by keyword found in the **name and summary** fields only |
+
+## 14.6 Getting Package Details, Locating Providers, and Installing with YUM
+
+```bash
+yum info firefox
+# Installed Packages
+# Name         : firefox
+# Version      : 91.11.0
+# Release      : 2.el9
+# Architecture : x86_64
+# Size         : 264 M
+# Source       : firefox-91.11.0-2.el9.src.rpm
+# Repository   : @System
+# From repo    : AppStream
+# Summary      : Mozilla Firefox Web browser
+# URL          : https://www.mozilla.org/firefox/
+# License      : MPLv1.1 or GPLv2+ or LGPLv2+
+# Description  : Mozilla Firefox is an open-source web browser, designed for
+#               : standards compliance, performance and portability.
+
+yum info httpd
+# Available Packages
+# Name         : httpd
+# Version      : 2.4.53
+# Release      : 7.el9
+# Architecture : x86_64
+# Size         : 54 k
+# Source       : httpd-2.4.53-7.el9.src.rpm
+# Repository   : Local_AppStream
+# Summary      : Apache HTTP Server
+# URL          : https://httpd.apache.org/
+# License      : ASL 2.0
+```
+- `yum info` on an **installed** package shows `Installed Packages` and `Repository: @System`.
+- `yum info` on an **available-but-not-installed** package shows `Available Packages` and the actual source `Repository`.
+
+### Available `yum` subcommands
+```bash
+yum
+# check-update  groupinstall  info          makecache     search
+# clean         grouplist     install       provides      shell
+# deplist       groupremove   list          remove        update
+# erase         groupupdate   localinstall  repolist      upgrade
+# groupinfo     help          localupdate   resolvedep    whatprovides
+```
+
+```bash
+yum clean all          # clear cached package metadata/downloads
+# 13 files removed
+```
+
+| Command | Purpose |
+|---|---|
+| `yum info PACKAGENAME` | Returns detailed information about a package, **including the disk space needed** for installation |
+| `yum provides PATHNAME` | Displays packages that match the specified path name (often used with wildcard characters) |
+| `yum install PACKAGENAME` | Obtains and installs a software package, **including any dependencies** |
+
+```bash
+yum provides /var/www/html
+yum install httpd
+```
+
+**Worked example — installing `httpd` and watching dependency resolution:**
+```bash
+Dependencies resolved.
+==========================================================================
+ Package               Architecture   Version          Repository    Size
+==========================================================================
+Installing:
+ httpd                 x86_64         2.4.53-7.el9     Local_AppStream  54 k
+Installing dependencies:
+ apr                   x86_64         1.7.0-11.el9     Local_AppStream 127 k
+ apr-util              x86_64         1.6.1-20.el9     Local_AppStream  98 k
+ apr-util-bdb          x86_64         1.6.1-20.el9     Local_AppStream  15 k
+ httpd-core            x86_64         2.4.53-7.el9     Local_AppStream 1.5 M
+ httpd-filesystem      noarch         2.4.53-7.el9     Local_AppStream  18 k
+ httpd-tools           x86_64         2.4.53-7.el9     Local_AppStream  89 k
+ redhat-logos-httpd    noarch         90.4-1.el9       Local_AppStream  18 k
+Installing weak dependencies:
+ apr-util-openssl      x86_64         1.6.1-20.el9     Local_AppStream  17 k
+ mod_http2              x86_64        1.15.19-2.el9    Local_AppStream 153 k
+ mod_lua                x86_64        2.4.53-7.el9     Local_AppStream  64 k
+
+Transaction Summary
+==========================================================================
+Install  11 Packages
+```
+> ⚠️ Notice how `yum install httpd` pulled in **10 additional dependency packages** automatically (including "weak dependencies" — optional but commonly-wanted extras like `mod_http2`) — exactly what plain `rpm -ivh` cannot do on its own.
+
+## 14.7 Updating, Removing, and Summarizing Software Packages with YUM
+
+```bash
+systemctl status httpd
+# ○ httpd.service - The Apache HTTP Server
+#    Loaded: loaded (/usr/lib/systemd/system/httpd.service; disabled; vendor preset: disabled)
+#    Active: inactive (dead)
+
+yum list httpd
+# Installed Packages
+# httpd.x86_64      2.4.53-7.el9      @Local_AppStream
+```
+
+| Command | Purpose |
+|---|---|
+| `yum update PACKAGENAME` | Obtains and installs a **newer version** of the specified package, including any dependencies |
+| `yum update` (no package name) | Installs **all relevant updates** for every installed package |
+| `yum remove PACKAGENAME` | Removes an installed software package, including any packages that depended on it |
+| `yum history` | Displays a **summary** of install and remove transactions |
+
+```bash
+yum update httpd       # update just httpd
+yum update               # update everything
+dnf update                # dnf/yum are interchangeable in RHEL 8+
+
+yum remove httpd
+yum history
+```
+
+## 14.8 Quick Reference: Summary of RPM Query Commands
+
+| Command | Task |
+|---|---|
+| `rpm -qa` | List all RPM packages currently installed |
+| `rpm -q NAME` | Display the version of `NAME` installed on the system |
+| `rpm -qi NAME` | Display detailed information about a package |
+| `rpm -ql NAME` | List all files included in a package |
+| `rpm -qc NAME` | List configuration files included in a package |
+| `rpm -qd NAME` | List documentation files included in a package |
+| `rpm -q --changelog NAME` | Show a short summary of the reason for a new package release |
+| `rpm -q --scripts NAME` | Display the shell scripts run on package installation, upgrade, or removal |
+
+> 💡 Add `-p` to query an uninstalled **package file** directly, e.g. `rpm -qip package.rpm`.
+
+## 14.9 Quick Reference: Summary of YUM Commands
+
+Packages can be located, installed, updated, and removed **by name** or **by package group**.
+
+| Task | Command |
+|---|---|
+| List installed and available packages by name | `yum list [NAME-PATTERN]` |
+| List installed and available groups | `yum group list` |
+| Search for a package by keyword | `yum search KEYWORD` |
+| Show details of a package | `yum info PACKAGENAME` |
+| Install a package | `yum install PACKAGENAME` |
+| Install a package group | `yum group install GROUPNAME` |
+| Update all packages | `yum update` |
+| Remove a package | `yum remove PACKAGENAME` |
+| Display transaction history | `yum history` |
