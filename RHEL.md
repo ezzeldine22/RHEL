@@ -1,4 +1,4 @@
-# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–14)
+# RHEL 9 / Linux Fundamentals — Revision Notes (Chapters 1–15)
 
 ---
 
@@ -121,6 +121,14 @@
   - [14.7 Updating, Removing, and Summarizing Software Packages with YUM](#147-updating-removing-and-summarizing-software-packages-with-yum)
   - [14.8 Quick Reference: Summary of RPM Query Commands](#148-quick-reference-summary-of-rpm-query-commands)
   - [14.9 Quick Reference: Summary of YUM Commands](#149-quick-reference-summary-of-yum-commands)
+
+- [Chapter 15 — Examining File Systems, Mounting & Locating Files](#chapter-15--examining-file-systems-mounting--locating-files)
+  - [15.1 Examining File Systems (`df`, `du`)](#151-examining-file-systems-df-du)
+  - [15.2 Identifying Block Devices (`lsblk`, `blkid`)](#152-identifying-block-devices-lsblk-blkid)
+  - [15.3 Mounting and Unmounting File Systems (`mount`, `umount`, `lsof`)](#153-mounting-and-unmounting-file-systems-mount-umount-lsof)
+  - [15.4 Locating Files with `locate` and `updatedb`](#154-locating-files-with-locate-and-updatedb)
+  - [15.5 Searching for Files in Real Time with `find`](#155-searching-files-in-real-time-with-find)
+  - [15.6 Quick Reference: File System & Search Commands](#156-quick-reference-file-system--search-commands)
 
 
 ## 1. Why Linux / Architecture
@@ -3268,3 +3276,212 @@ Packages can be located, installed, updated, and removed **by name** or **by pac
 | Update all packages | `yum update` |
 | Remove a package | `yum remove PACKAGENAME` |
 | Display transaction history | `yum history` |
+
+---
+
+## Chapter 15 — Examining File Systems, Mounting & Locating Files
+
+### 15.1 Examining File Systems (`df`, `du`)
+
+- To make the contents of a file system available in the file-system hierarchy, it must be **mounted** on an empty directory, known as a **mount point**.
+- Once mounted, listing that directory with `ls` reveals the contents of the mounted file system. Many file systems are automatically mounted as part of the boot process.
+
+#### `df` (Disk Free)
+- Provides an overview of local and remote file system devices and the amount of free space available.
+- Use the **`-h`** option for human-readable sizes (e.g., MB, GB).
+
+```bash
+[user@host ~]$ df -h
+Filesystem      Size  Used Avail Use% Mounted on
+devtmpfs        892M     0  892M   0% /dev
+tmpfs           915M     0  915M   0% /dev/shm
+tmpfs           915M   17M  899M   2% /run
+tmpfs           915M     0  915M   0% /sys/fs/cgroup
+/dev/vda3       8.0G  1.4G  6.7G  17% /
+/dev/vda1     1014M  166M  849M  17% /boot
+tmpfs           183M     0  183M   0% /run/user/1000
+```
+
+#### `du` (Disk Usage)
+- Provides detailed information about space used by a certain directory tree recursively.
+- Has an **`-h`** option to convert output to human-readable format.
+
+```bash
+[root@host ~]# du -h /var/log
+...output omitted...
+176K   /usr/share/smartmontools
+184K   /usr/share/nano
+8.0K   /usr/share/cmake/bash-completion
+8.0K   /usr/share/cmake
+369M   /usr/share
+```
+
+### 15.2 Identifying Block Devices (`lsblk`, `blkid`)
+
+#### `lsblk`
+- Lists details of a specified block device or all available block devices.
+- **`lsblk -fp`** lists the full path of the device, filesystem type, labels, UUIDs, and mount points.
+
+```bash
+[root@RHEL9 ~]# lsblk
+NAME        MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+sr0          11:0    1 1024M  0 rom 
+nvme0n1     259:0    0   20G  0 disk 
+├─nvme0n1p1 259:1    0  512M  0 part /boot
+├─nvme0n1p2 259:2    0   10G  0 part /
+├─nvme0n1p3 259:3    0    1G  0 part [SWAP]
+├─nvme0n1p4 259:4    0    1K  0 part 
+├─nvme0n1p5 259:5    0    1G  0 part /home
+└─nvme0n1p6 259:6    0  4.5G  0 part
+```
+
+#### `blkid`
+- Displays attributes of block devices (such as UUID and file system type).
+
+```bash
+[root@client ~]# blkid
+/dev/nvme0n1p5: UUID="4c3c9bde-de21-4eb6-acad-a600d1a3ca15" BLOCK_SIZE="512" TYPE="xfs" PARTUUID="036550da-05"
+/dev/nvme0n1p3: UUID="2b3ee580-6f5a-4bbc-9df8-1a00147ab9fe" TYPE="swap" PARTUUID="036550da-03"
+/dev/nvme0n1p1: UUID="aafae9db-2889-435e-a255-e002514a0b32" BLOCK_SIZE="512" TYPE="xfs" PARTUUID="036550da-01"
+/dev/nvme0n1p6: UUID="9eb17bae-0ef5-4d04-8553-f92f43532fdc" BLOCK_SIZE="512" TYPE="xfs" PARTUUID="036550da-06"
+/dev/nvme0n1p2: UUID="c19859a8-8f2b-4107-8a0d-40c2ca6c2c31" BLOCK_SIZE="512" TYPE="xfs" PARTUUID="036550da-02"
+```
+
+### 15.3 Mounting and Unmounting File Systems (`mount`, `umount`, `lsof`)
+
+#### Specifying File Systems to Mount
+Two common ways to specify the file system on a disk partition to the `mount` command:
+1. With the name of the device file in `/dev` containing the file system (e.g., `/dev/vdb1`).
+2. With the **UUID** written to the file system (universally-unique identifier), which is extremely stable.
+
+```bash
+mount /dev/vdb1 /mnt/data
+# Or using UUID:
+mount UUID="46f543fd-78c9-4526-a857-244811be2d88" /mnt/data
+```
+
+#### Unmounting File Systems (`umount`)
+- The `umount` command expects the **mount point** as an argument.
+- Unmounting is **not possible if the mounted file system is in use** (e.g., a user's shell is currently inside `/mnt/data`).
+
+```bash
+[root@host ~]# umount /mnt/data
+umount: /mnt/data: target is busy.
+```
+
+#### Identifying Open Files / Blocking Processes (`lsof`)
+- The `lsof` (List Open Files) command lists all open files and the processes accessing them in the specified directory. Useful for identifying which processes prevent successful unmounting.
+
+```bash
+[root@host data]# lsof /data
+COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
+bash     1520 root  cwd    DIR  259,6       32  128 /data
+lsof     1710 root  cwd    DIR  259,6       32  128 /data
+```
+
+### 15.4 Locating Files with `locate` and `updatedb`
+
+- **`locate`**: Searches a pregenerated index (`mlocate` database) for file names or file paths and returns results instantly.
+  - **Not updated in real time**: Will not find files created since the last database update.
+  - Automatically updated daily, but root can force an immediate update using **`updatedb`**.
+  - Restricts results for unprivileged users (the user must have search permission on the directory where the file resides).
+  - Options:
+    - **`-i`**: Case-insensitive search.
+    - **`-n N`**: Limits the number of returned search results.
+
+```bash
+[root@host ~]# updatedb
+[user@host ~$ locate passwd
+[user@host ~$ locate -i messages
+[user@host ~$ locate -n 5 messages
+```
+
+### 15.5 Searching for Files in Real Time with `find`
+
+- **`find`**: Locates files by performing a real-time search in the file-system hierarchy.
+  - Slower than `locate`, but **more accurate**.
+  - Can search based on criteria other than file name (permissions, file type, size, modification time, ownership).
+  - Operates using the user account that executed the search (user must have read and execute permissions on directories to examine their contents).
+
+#### Searching by Name
+```bash
+find / -name sshd_config         # search for exact filename
+find / -name '*.txt'             # search for files ending in .txt
+find / -iname '*messages*'       # case-insensitive search (-iname)
+```
+
+#### Searching by Ownership
+- Options: **`-user`**, **`-group`**, **`-uid`**, **`-gid`**.
+
+```bash
+find /home/user -user user       # search files owned by user
+find /home/user -group user      # search files owned by group user
+find /home/user -uid 1000        # search files owned by UID 1000
+find / -user root -group mail    # combine ownership criteria
+```
+
+#### Searching by Permissions (`-perm`)
+- Permissions can be described as octal values (`4`, `2`, `1` for read, write, execute).
+- **`-perm 764`**: Matches exact permissions.
+- **`-perm -324`**: Matches files where user has at least write/execute, group has at least write, others have at least read access.
+- **`-perm /442`**: Matches files where user has read, or group has read, or others have write access.
+
+```bash
+find /home -perm 764
+find /home -perm -324
+find /home -perm /442
+```
+
+#### Searching by Size (`-size`)
+- Units: **`k`** (kilobyte), **`M`** (megabyte), **`G`** (gigabyte).
+- No prefix = exact size (rounded up). Plus (`+`) = more than size. Minus (`-`) = less than size.
+
+```bash
+find -size 10M       # exactly 10MB (rounded up)
+find -size +10G      # larger than 10GB
+find -size -10k      # smaller than 10KB
+```
+
+#### Searching by Modification Time (`-mmin`)
+- **`-mmin`**: Searches for files whose content changed $n$ minutes ago in the past.
+- Supports modifiers: **`+n`** (more than $n$ minutes ago), **`-n`** (less than $n$ minutes ago).
+
+```bash
+find / -mmin 120     # modified exactly 120 minutes ago
+find / -mmin +200    # modified more than 200 minutes ago
+find / -mmin -150    # modified less than 150 minutes ago
+```
+
+### Searching by Type (`-type`)
+- Limits search scope to a given file type:
+  - **`f`**: regular file
+  - **`d`**: directory
+  - **`l`**: soft link
+  - **`b`**: block device
+
+```bash
+find /etc -type d    # find all directories in /etc
+find / -type l       # find all symlinks on system
+find /dev -type b    # find all block devices in /dev
+```
+
+### 15.6 Quick Reference: File System & Search Commands
+
+| Task | Command |
+|---|---|
+| Display disk space usage | `df -h` |
+| Display directory tree space usage | `du -h [DIRECTORY]` |
+| List block devices | `lsblk` or `lsblk -fp` |
+| Display block device attributes (UUIDs, FSType) | `blkid` |
+| Mount a file system | `mount [DEVICE|UUID=...] [MOUNTPOINT]` |
+| Unmount a file system | `umount [MOUNTPOINT]` |
+| List open files / processes in a directory | `lsof [DIRECTORY]` |
+| Update `locate` database | `updatedb` |
+| Locate files instantly via database | `locate [FILENAME]` |
+| Search for files in real time | `find [PATH] [OPTIONS]` |
+| Find by name / case-insensitive name | `find / -name NAME`, `find / -iname NAME` |
+| Find by user / group / UID | `find / -user NAME`, `find / -group NAME`, `find / -uid ID` |
+| Find by permissions | `find / -perm [MODE]` |
+| Find by size | `find / -size [+|-]SIZE[k|M|G]` |
+| Find by modification time (minutes) | `find / -mmin [+|-]MINUTES` |
+| Find by file type | `find / -type [f\|d\|l\|b]` |
