@@ -3485,3 +3485,823 @@ find /dev -type b    # find all block devices in /dev
 | Find by size | `find / -size [+|-]SIZE[k|M|G]` |
 | Find by modification time (minutes) | `find / -mmin [+|-]MINUTES` |
 | Find by file type | `find / -type [f\|d\|l\|b]` |
+
+
+# Chapter 16 — Scheduling Future Tasks: `at` and `cron` (Part 1)
+
+## 16.1 Scheduling One-Time Tasks with the `at` Command
+- Use `at TIMESPEC` to schedule a **one-time** job to run in the future. The `at` command then reads the commands to execute from **stdin**.
+- While manually entering commands, finish input by pressing **Ctrl+D**.
+- For more complex commands that are prone to typographical errors, it is often easier to use **input redirection from a script file** instead of typing everything manually in the terminal:
+
+```bash
+at now +5min < myscript
+```
+
+- The **TIMESPEC** argument accepts many powerful combinations, letting you describe exactly when a job should run. Typically it starts with a **time** (e.g. `02:00pm`, `15:59`, or even `teatime`), optionally followed by a **date** or a **number of days in the future**.
+
+**Example TIMESPEC combinations:**
+```
+now +5min
+teatime tomorrow        (teatime is 16:00)
+noon +4 days
+5pm august 3 2021
+```
+
+## 16.2 Inspecting and Managing Deferred User Jobs
+To get an overview of the pending jobs for the current user, use **`atq`** or **`at -l`**:
+
+```bash
+[user@host ~]$ atq
+28   Mon Feb  2 05:13:00 2015 a user
+29   Mon Feb  3 16:00:00 2014 h user
+27   Tue Feb  4 12:00:00 2014 a user
+```
+
+Every line represents a different job scheduled to run in the future:
+
+| Field | Meaning |
+|---|---|
+| **1st column** (e.g. `28`) | The unique **job number** |
+| **2nd column** (e.g. `Mon Feb 2 05:13:00 2015`) | The **execution date and time** for the scheduled job |
+| **3rd column** (e.g. `a`) | Indicates the job is scheduled with the default **queue `a`**. Different jobs may be scheduled with different queues |
+| **4th column** (e.g. `user`) | The **owner** of the job (and the user the job will run as) |
+
+## 16.3 Creating an `at` Task
+```bash
+at +time      # schedule commands to run at this time, then Enter
+```
+- **Time** can be things like: `now`, `1hour`, `6AM`, `tomorrow`, `4PM+3days`, `10AM Jul 31`, `teatime` (`teatime` → `4 pm`).
+- At the `at>` prompt, write the commands you want to execute — **one command per line** — then press **`Ctrl+D`** to finish.
+
+```bash
+atq                   # show all schedules created
+atrm +job              # delete a schedule by job number
+```
+
+**Time can also be written as:**
+```
+HH:MM      → 23:15
+Midnight   → 12:00 am
+Noon       → 12:00 pm
+```
+
+## 16.4 `at` — Worked Terminal Examples
+
+### Creating jobs with `at`
+```bash
+[root@client ~]# at noon
+warning: commands will be executed using /bin/sh
+at> echo "Hello" >>/tmp/hello.txt
+at> <EOT>
+job 21 at Tue Jul  4 12:00:00 2023
+
+[root@client ~]# at noon+3days
+warning: commands will be executed using /bin/sh
+at> mkdir /tmp/backup_system
+at> tar -cvf /tmp/backup_system/etc.tar /etc
+at> <EOT>
+job 22 at Thu Jul  6 12:00:00 2023
+```
+> 💡 `<EOT>` is what appears on screen once you press **Ctrl+D** to end input at the `at>` prompt.
+
+### Listing, checking current time, and removing jobs
+```bash
+[root@client ~]# date
+Mon Jul  3 10:18:28 PM EET 2023
+[root@client ~]# atq
+21   Tue Jul  4 12:00:00 2023 a root
+22   Thu Jul  6 12:00:00 2023 a root
+[root@client ~]# at -l
+21   Tue Jul  4 12:00:00 2023 a root
+22   Thu Jul  6 12:00:00 2023 a root
+[root@client ~]# atrm 21
+[root@client ~]# atq
+22   Thu Jul  6 12:00:00 2023 a root
+[root@client ~]# at -r 22
+```
+> 💡 `at -l` is equivalent to `atq`; `at -r JOB` is equivalent to `atrm JOB` — both remove a scheduled job.
+
+### TIMESPEC keyword examples — `midnight`, `teatime`, and errors
+```bash
+[root@client ~]# at midnight
+warning: commands will be executed using /bin/sh
+at> mkdir /tmp/system
+at> <EOT>
+job 23 at Tue Jul  4 00:00:00 2023
+
+[root@client ~]# at teamtime
+syntax error. Last token seen: t
+Garbled time
+
+[root@client ~]# at teatime
+warning: commands will be executed using /bin/sh
+at> touch /tmp/...
+```
+> ⚠️ `teamtime` is **not** a valid keyword and produces a `Garbled time` error — the correct keyword is **`teatime`** (which equals 16:00), not `teamtime`.
+
+### Piping a command directly into `at`
+Instead of the interactive `at>` prompt, you can **pipe** a command straight into `at`:
+```bash
+[root@client ~]# echo "date >> /home/karim/myjob.txt" | at now
+warning: commands will be executed using /bin/sh
+job 25 at Mon Jul  3 22:34:00 2023
+[root@client ~]# cat /home/karim/myjob.txt
+Mon Jul  3 10:34:00 PM EET 2023
+```
+
+### Redirecting an `at` job from a script file
+```bash
+[root@client ~]# at now+5min </home/karim/script.sh
+-bash: /home/karim/script.sh: No such file or directory
+```
+> ⚠️ Redirecting input with `< myscript` requires the script file to **already exist and be readable** — otherwise the shell fails before `at` even runs, as shown above.
+
+### Confirming jobs and exploring the spool directory
+```bash
+[root@client ~]# at teatime
+warning: commands will be executed using /bin/sh
+at> echo "It's teatime" >> /home/karim/tea.txt
+at> <EOT>
+job 26 at Tue Jul  4 16:00:00 2023
+
+[root@client ~]# atq
+23   Tue Jul  4 00:00:00 2023 a root
+24   Tue Jul  4 16:00:00 2023 a root
+26   Tue Jul  4 16:00:00 2023 a root
+[root@client ~]# watch atq
+[root@client ~]# cd /var/spool/at/
+[root@client at]# ls
+a0001701ad6348  a0001801ad6708  a0001a01ad6708  spool
+```
+- **`watch atq`** re-runs `atq` repeatedly (default every 2 seconds), letting you watch pending jobs live until they disappear (execute).
+- Every scheduled job is stored as its **own script file** inside **`/var/spool/at/`**, named with an internally-generated job identifier (not the plain job number shown by `atq`).
+
+### Viewing the contents of a spooled job — `at -c`
+```bash
+[root@client at]# at -l
+23   Tue Jul  4 00:00:00 2023 a root
+24   Tue Jul  4 16:00:00 2023 a root
+26   Tue Jul  4 16:00:00 2023 a root
+[root@client at]# at -c 26
+```
+- **`at -c JOB`** displays the **full generated script** for a given job number — this is essentially a `cat` of the spool file, including the exported shell environment `at` captured at scheduling time (`PATH`, `USER`, `SSH_CLIENT`, working directory, etc.), followed by the actual command:
+
+```bash
+cd /root || {
+        echo 'Execution directory inaccessible' >&2
+        exit 1
+}
+${SHELL:-/bin/sh} << 'marcinDELIMITER53c6dd76'
+echo "It's teatime" >> /home/karim/tea.txt
+
+marcinDELIMITER53c6dd76
+```
+> 💡 `at` captures your **entire current shell environment** (working directory, `PATH`, `USER`, etc.) at the moment the job is scheduled, and replays it exactly when the job executes — that's why the spooled script starts with a `cd` back to your original directory and a long block of `export` statements.
+
+## 16.5 `at` Job Important Files
+| File | Purpose |
+|---|---|
+| **`/etc/at.allow`** | The file which has the users who **can** use `at` commands |
+| **`/etc/at.deny`** | The file which has the users who are **denied** from using `at` commands |
+| **`/var/spool/at/`** | Holds the jobs' **script files** |
+
+**Notes:**
+- If **both** files do not exist, that means **all users are denied**.
+- The **default installation creates `at.deny`** and makes **all users allowed** to use `at` commands by default — so take care, since an empty/near-empty `at.deny` effectively means "everyone can schedule `at` jobs."
+
+---
+
+## 16.6 Describing Recurring User Jobs
+- Jobs scheduled to run **repeatedly** are called **recurring jobs**.
+- Red Hat Enterprise Linux systems ship with the **`crond`** daemon, provided by the **`cronie`** package, enabled and started by default specifically for recurring jobs.
+- The `crond` daemon reads **multiple configuration files**: one **per user** (edited with the **`crontab`** command), and a set of **system-wide** files. These configuration files give users and administrators fine-grained control over when their recurring jobs should be executed.
+
+**Fields in the `crontab` file appear in the following order:**
+```
+Minutes  →  Hours  →  Day of month  →  Month  →  Day of week  →  Command
+```
+
+## 16.7 Create `crontab` — Syntax Reference
+```
+# For details see man 4 crontabs
+# Example of job definition:
+# .---------------- minute (0 - 59)
+# |  .------------- hour (0 - 23)
+# |  |  .---------- day of month (1 - 31)
+# |  |  |  .------- month (1 - 12) OR jan,feb,mar,apr ...
+# |  |  |  |  .---- day of week (0 - 6) (Sunday=0 or 7) OR sun,mon,tue,wed,thu,fri,sat
+# |  |  |  |  |
+# *  *  *  *  *  user-name  command to be executed
+```
+
+```bash
+crontab -e      # create a cron; you should enter the FULL PATH of the command
+                 # you want to execute (use `which command` to get the full path)
+```
+- **`*/3`** in the minutes field means **every 3 minutes**; in the hours field it means **every 3 hours**, etc. — the same `*/N` step syntax applies to any field.
+
+```bash
+crontab -e -u +user      # edit the cron of a specific user
+crontab -l                # list cron jobs scheduled (for the current user)
+crontab -l -u +user        # list the crons of a specific user
+crontab -r                  # remove your cron
+```
+
+## 16.8 Scheduling User Jobs — `crontab` Options Summary
+Normal users can use the **`crontab`** command to manage their jobs. This command can be called in **four different ways**:
+
+| Command | Intended Use |
+|---|---|
+| `crontab -l` | List the jobs for the current user |
+| `crontab -r` | Remove all jobs for the current user |
+| `crontab -e` | Edit jobs for the current user |
+| `crontab filename` | Remove all jobs, and replace with the jobs read from `filename`. If no file is specified, `stdin` is used |
+
+## 16.9 Example Recurring User Jobs
+
+**1. Runs `/usr/local/bin/yearly_backup` at exactly 9 a.m. on February 2nd, every year:**
+```
+0 9 2 2 * /usr/local/bin/yearly_backup
+```
+
+**2. Sends an email containing the word `Chime` to the owner of this job, every five minutes between 9 a.m. and 5 p.m., on every Friday in July:**
+```
+*/5 9-17 * Jul 5 echo "Chime"
+```
+
+**3. Runs `/usr/local/bin/daily_report` every weekday at two minutes before midnight:**
+```
+58 23 * * 1-5 /usr/local/bin/daily_report
+```
+
+**4. Executes the `mutt` command to send the mail message "Checking in" to `boss@example.com` on every workday (Monday to Friday), at 9 a.m.:**
+```
+0 9 * * 1-5 mutt -s "Checking in" boss@example.com % Hi there boss, just checking in.
+```
+> 💡 In the last example, the `%` character inside a `mutt`/mail-style cron command line is treated by cron as the start of the **message body** (the part after `%` becomes stdin to the command) — a common pattern for one-line cron mail jobs.
+
+---
+
+## 16.10 Quick Reference: `at` vs `cron`
+| Feature | `at` | `cron` |
+|---|---|---|
+| Purpose | Run a job **once**, in the future | Run a job **repeatedly**, on a schedule |
+| Scheduling command | `at TIMESPEC` | `crontab -e` |
+| List pending jobs | `atq` / `at -l` | `crontab -l` |
+| Remove a job | `atrm JOB` / `at -r JOB` | `crontab -r` (removes ALL jobs) |
+| View job contents | `at -c JOB` | `crontab -l` (shows the schedule file) |
+| Per-user allow/deny files | `/etc/at.allow`, `/etc/at.deny` | `/etc/cron.allow`, `/etc/cron.deny` (same pattern) |
+| Job storage location | `/var/spool/at/` | per-user crontab file (managed via `crontab`, not edited directly) |
+| Daemon | `atd` | `crond` (from the `cronie` package) |
+
+> 💡 Rule of thumb: reach for **`at`** when you need something to happen **one time** at a future moment (e.g. "run this backup in 5 minutes"); reach for **`cron`**/`crontab` when you need something to happen **on a recurring schedule** (e.g. "run this backup every day at midnight").
+
+
+# Chapter 16 — Scheduling Future Tasks: `at` and `cron` (Part 2)
+
+## 16.11 Crontab Examples — Common Recurring Patterns
+
+| Minute | Hour | Day of Month | Month | Day of Week | Meaning |
+|---|---|---|---|---|---|
+| `0` | `8` | `*` | `*` | `*` | Once a day (8:00 am) |
+| `0,30` | `9` | `*` | `*` | `*` | Twice a day (9:00 am & 9:30 am) |
+| `0,30` | `8-18` | `*` | `*` | `*` | Twenty-two times a day (every half hour, 8 am–6 pm) |
+| `*/5` | `*` | `*` | `*` | `*` | Every five minutes |
+| `12` | `13` | `1` | `*` | `*` | Once a month (1st, 13:12) |
+| `49` | `23` | `16` | `9` | `*` | Once a year (Sep 16, 23:49) |
+| `0` | `15` | `*` | `*` | `1` | Every Monday (15:00) |
+| `32` | `14` | `1` | `1` | `1` | **??? (caveat!)** — see note below |
+
+> ⚠️ **The caveat with `32 14 1 1 1`:** When **both** the day-of-month field (`1`) **and** the day-of-week field (`1` = Monday) are restricted (i.e. neither is `*`), cron treats it as **"either/or" — the job runs if EITHER condition is true**, not only when both match simultaneously. So this job actually runs **every January 1st, AND every Monday** — not just on a January 1st that happens to fall on a Monday. This is one of the most common `cron` gotchas.
+
+## 16.12 `crontab -e` — Practical Walkthrough
+
+```bash
+[root@client ~]# crontab -e
+crontab: installing new crontab
+[root@client ~]# cal 1 2024
+    January 2024
+Su Mo Tu We Th Fr Sa
+    1  2  3  4  5  6
+ 7  8  9 10 11 12 13
+14 15 16 17 18 19 20
+21 22 23 24 25 26 27
+28 29 30 31
+
+[root@client ~]# crontab -l
+* * * * * echo "Hello World!" >>/tmp/hello.txt
+0 9 * * 1 /root/Desktop/backup.sh
+0 8 1 1 1 yearly_backup
+[root@client ~]# cal 1 2025
+    January 2025
+Su Mo Tu We Th Fr Sa
+             1  2  3  4
+ 5  6  7  8  9 10 11
+12 13 14 15 16 17 18
+19 20 21 22 23 24 25
+26 27 28 29 30 31
+
+[root@client ~]# cd /var/spool/cron/
+[root@client cron]# ls
+root
+```
+> 💡 `cal 1 2024` / `cal 1 2025` are just being used here to visually check which weekday a given date falls on (useful when reasoning about `0 8 1 1 1 yearly_backup` and the "either/or" caveat above — January 1st, 2024 is a Monday; January 1st, 2025 is a Wednesday).
+> 💡 `crontab -l` prints the **raw crontab file content** for the current user, exactly as stored — no header, no formatting, just the scheduled lines.
+
+### Inspecting per-user crontab files directly under `/var/spool/cron/`
+```bash
+[root@client cron]# cat root
+* * * * * echo "Hello World!" >>/tmp/hello.txt
+0 9 * * 1 /root/Desktop/backup.sh
+0 8 1 1 1 yearly_backup
+[root@client cron]# ls
+karim  root
+[root@client cron]# cat karim
+*/5 * * * * echo "Hello from karim" >>/tmp/karim.txt
+[root@client cron]# pwd
+/var/spool/cron
+[root@client cron]# ls -ld /var/spool/cron
+drwx------. 2 root root 31 Jul  5 00:45 /var/spool/cron
+```
+- Every user with a scheduled cron job gets their **own file** inside `/var/spool/cron/`, named exactly after their **username** (e.g. `root`, `karim`).
+- The directory `/var/spool/cron` itself is **`drwx------`** (mode `700`), owned by `root:root` — normal users cannot browse or read each other's crontab files directly; they must go through the `crontab` command, which enforces per-user access.
+
+## 16.13 Cron Job Important Files
+
+| File | Purpose |
+|---|---|
+| **`/etc/cron.d`** | The path to put (your) custom cron files created directly (system-wide, not per-user) |
+| **`/etc/cron.deny`** | The file to put the users you want to **deny** from creating cron jobs |
+| **`/etc/cron.allow`** | The file to put the users who are **allowed** to create cron jobs |
+| **`/var/spool/cron`** | Contains all the crons of all users, so you can access any user's file if needed (as root) |
+| **`/etc/crontab`** | See the **syntax reference** for writing a cron task (system-wide crontab; includes the `user-name` field before the command) |
+| **`/etc/anacrontab`** | A file containing all scripts that run at a specific time; `cat`-ing this file shows every script scheduled to run in the future, along with its timing |
+| **`/etc/cron.daily`** | List of scripts which will be executed **daily** |
+| **`/etc/cron.monthly`** | List of scripts which will be executed **every month** |
+
+### Exploring `/etc/cron.d/`
+```bash
+[root@client ~]# cd /etc/cron.d
+[root@client cron.d]#
+[root@client cron.d]# ls
+0hourly
+[root@client cron.d]# cat 0hourly
+# Run the hourly jobs
+SHELL=/bin/bash
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+MAILTO=root
+01 * * * * root run-parts /etc/cron.hourly
+[root@client cron.d]#
+```
+- **`0hourly`** is the pre-installed system job that drives `/etc/cron.hourly/` — it runs at minute `01` of **every hour**, as `root`.
+- **`run-parts /etc/cron.hourly`** is the key mechanism: **`run-parts`** is a utility that executes **every executable script** found inside the given directory, one after another. This is exactly how `/etc/cron.hourly`, `/etc/cron.daily`, `/etc/cron.weekly`, and `/etc/cron.monthly` work — you don't edit `0hourly` itself, you just **drop a script into the matching directory** and `run-parts` will pick it up and execute it on schedule.
+
+### Exploring `/etc/anacrontab`
+```bash
+[root@client ~]# cat /etc/anacrontab
+# /etc/anacrontab: configuration file for anacron
+
+# See anacron(8) and anacrontab(5) for details.
+
+SHELL=/bin/sh
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+MAILTO=root
+# the maximal random delay added to the base delay of the jobs
+RANDOM_DELAY=45
+# the jobs will be started during the following hours only
+START_HOURS_RANGE=3-22
+
+#period in days   delay in minutes   job-identifier   command
+1        5      cron.daily                            nice run-parts /etc/cron.daily
+7        25     cron.weekly                            nice run-parts /etc/cron.weekly
+@monthly 45     cron.monthly                            nice run-parts /etc/cron.monthly
+[root@client ~]#
+```
+
+| Field | Meaning |
+|---|---|
+| **period in days** | How often the job should run — `1` = daily, `7` = weekly, `@monthly` = once a month |
+| **delay in minutes** | How long `anacron` should wait (after the allowed start-hour window opens) before actually running the job — staggers jobs so they don't all fire at once |
+| **job-identifier** | A unique name for the job, used internally to track when it was last run |
+| **command** | The actual command executed — almost always `nice run-parts DIRECTORY`, tying back into the `/etc/cron.daily`, `/etc/cron.weekly`, `/etc/cron.monthly` directories |
+
+> 💡 **What is `anacron`, and how is it different from `cron`?** `cron` assumes the machine is **always on** — if the system is powered off at the scheduled time, the job is simply skipped. `anacron` is designed for machines that are **not always running** (like laptops/desktops that get shut down): instead of an exact time, it works off a **period** (daily/weekly/monthly) and guarantees the job runs **at least that often**, catching up on missed jobs the next time the system boots, within the allowed `START_HOURS_RANGE`.
+- **`RANDOM_DELAY`** adds a random extra delay (up to the given number of minutes) on top of the fixed delay — useful on shared infrastructure so that many machines running the same `anacron` schedule don't all hit a resource (like a package mirror) at the exact same instant.
+
+### Confirming which directories `anacron` drives
+```bash
+[root@client ~]# ls /etc/cron.daily /etc/cron.weekly /etc/cron.monthly
+/etc/cron.daily:
+
+/etc/cron.monthly:
+
+/etc/cron.weekly:
+[root@client ~]#
+```
+> 💡 On a fresh/minimal system these directories are often **empty** (no output under each heading) — they're just waiting for packages or admins to drop executable scripts into them; `run-parts` (triggered by `anacron`) will pick up anything placed there automatically.
+
+---
+
+## 16.14 Managing Temporary Files — `systemd-tmpfiles`
+- Some applications (and users) use the **`/tmp`** directory to hold temporary data. Red Hat Enterprise Linux 7 and later include a new tool called **`systemd-tmpfiles`**, which provides a **structured and configurable method** to manage temporary directories and files.
+- When `systemd` starts a system, one of the first service units launched is **`systemd-tmpfiles-setup`**. This service runs the command **`systemd-tmpfiles --create --remove`**. This command reads configuration files from `/usr/lib/tmpfiles.d/*.conf`, `/run/tmpfiles.d/*.conf`, and `/etc/tmpfiles.d/*.conf`. Any files and directories marked for **deletion** in those configuration files are removed, and any files and directories marked for **creation** (or permission fixes) are created with the correct permissions if necessary.
+- To ensure that long-running systems do not fill up their disks with stale data, a **`systemd` timer** unit called **`systemd-tmpfiles-clean.timer`** triggers **`systemd-tmpfiles-clean.service`** on a regular interval, which executes the **`systemd-tmpfiles --clean`** command.
+
+### Listing all timer units on the system
+```bash
+[root@client ~]# systemctl list-units --type=timer
+UNIT                            LOAD    ACTIVE  SUB     DESCRIPTION
+dnf-makecache.timer             loaded  active  waiting dnf makecache --timer
+logrotate.timer                 loaded  active  waiting Daily rotation of log files
+mlocate-updatedb.timer          loaded  active  waiting Updates mlocate database every day
+systemd-tmpfiles-clean.timer    loaded  active  waiting Daily Cleanup of Temporary Directories
+unbound-anchor.timer            loaded  active  waiting daily update of the root trust anchor for DNSSEC
+
+LOAD   = Reflects whether the unit definition was properly loaded.
+ACTIVE = The high-level unit activation state, i.e. generalization of SUB.
+SUB    = The low-level unit activation state, values depend on unit type.
+5 loaded units listed. Pass --all to see loaded but inactive units, too.
+To show all installed unit files use 'systemctl list-unit-files'.
+```
+> 💡 `systemctl list-units --type=timer` gives you a quick census of every **timer-driven** systemd job on the box — the systemd-native equivalent of checking `cron`/`anacron`, but for services managed as unit files instead of plain crontab lines.
+
+### Inspecting `sysstat-collect.timer` and checking uptime/reboot history — `sar -r`
+```bash
+[root@client ~]# systemctl cat sysstat-collect.timer
+# /usr/lib/systemd/system/sysstat-collect.timer
+# /usr/lib/systemd/system/sysstat-collect.timer
+# (C) 2014 Tomasz Torcz <tomek@pipebreaker.pl>
+#
+# sysstat-12.5.4 systemd unit file:
+#       Activates activity collector every 10 minutes
+
+[Unit]
+Description=Run system activity accounting tool every 10 minutes
+
+[Timer]
+OnCalendar=*:00/10
+
+[Install]
+WantedBy=sysstat.service
+
+[root@client ~]# sar -r
+Linux 5.14.0-162.6.1.el9_1.x86_64 (client.iti.com)     07/05/2023      _x86_64_        (4 CPU)
+
+06:53:30 PM  LINUX RESTART        (4 CPU)
+```
+- **`systemctl cat UNIT`** prints the **full contents** of a unit file (or files, if it's assembled from drop-ins) — a quick way to inspect exactly what a timer/service does without hunting through `/usr/lib/systemd/system/` manually.
+- **`sar -r`** (from the `sysstat` package, driven by `sysstat-collect.timer` above) reports **memory utilization statistics**; when no prior data exists yet for the current day, it simply shows a `LINUX RESTART` marker at the timestamp the system last booted.
+
+**A fuller `sar -r` output** (memory statistics collected every ~10 minutes across a day) looks like this:
+```bash
+$ sar -r
+Linux 7.0.0-28-generic (ezzeldin)   08/17/2026   _x86_64_   (12 CPU)
+
+12:00:03 AM kbmemfree kbavail kbmemused %memused kbbuffers kbcached kbcommit %commit kbactive kbinact kbdirty
+12:10:19 AM   4869324 9395652   5150572    32.01    207868  5298240 16713020   82.40  2434044 4743056     552
+12:20:06 AM   4828520 9398612   5147116    31.99    223020  5327348 16713604   82.40  2437604 4786628    1868
+...
+11:30:08 AM   3024764 7463952   6338996    39.40    222904  5924596 21236092  104.70  3259388 5082344    5344
+Average:      4474408 8888758   5490460    34.13    219863  5337763 17973245   88.61  2750689 4604640    3133
+```
+- Each row is a **10-minute sample** of memory usage (`kbmemfree`, `kbavail`, `kbmemused`, `%memused`, buffers, cache, commit, active/inactive pages, dirty pages), with a final **`Average`** row summarizing the whole collection period — this is exactly the data that `sysstat-collect.timer` gathers automatically in the background every 10 minutes.
+
+## 16.15 Cleaning Temporary Files Manually
+
+- Use the following `systemctl` command to view the contents of the **`systemd-tmpfiles-clean.timer`** unit configuration file:
+```bash
+[user@host ~]$ systemctl cat systemd-tmpfiles-clean.timer
+```
+- In the preceding configuration, the parameter **`OnBootSec=15min`** indicates that the service unit `systemd-tmpfiles-clean.service` gets triggered **15 minutes after the system has booted up**. The parameter **`OnUnitActiveSec=1d`** indicates that any further trigger to `systemd-tmpfiles-clean.service` happens **24 hours after the service unit was activated last**.
+
+### Full unit file, as seen on the system
+```bash
+[root@client ~]# systemctl cat systemd-tmpfiles-clean.timer
+# /usr/lib/systemd/system/systemd-tmpfiles-clean.timer
+#  SPDX-License-Identifier: LGPL-2.1-or-later
+#
+#  This file is part of systemd.
+#
+#  systemd is free software; you can redistribute it and/or modify it
+#  under the terms of the GNU Lesser General Public License as published by
+#  the Free Software Foundation; either version 2.1 of the License, or
+#  (at your option) any later version.
+
+[Unit]
+Description=Daily Cleanup of Temporary Directories
+Documentation=man:tmpfiles.d(5) man:systemd-tmpfiles(8)
+ConditionPathExists=!/etc/initrd-release
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+[root@client ~]#
+```
+
+- Based on your requirement, you can change the parameters in the **`systemd-tmpfiles-clean.timer`** timer unit configuration file. For example, the value **`30min`** for the parameter **`OnUnitActiveSec`** triggers `systemd-tmpfiles-clean.service` **30 minutes after the service unit was last activated**. As a result, `systemd-tmpfiles-clean.service` gets triggered every 30 minutes after bringing the changes into effect.
+- After changing the timer unit configuration file, use the **`systemctl daemon-reload`** command to ensure that `systemd` is aware of the change. This command reloads the systemd manager configuration.
+
+```bash
+[root@host ~]# systemctl daemon-reload
+```
+> ⚠️ **Never edit files under `/usr/lib/systemd/system/` directly** — vendor-provided unit files get overwritten on package updates. Instead, copy the unit file into `/etc/systemd/system/` first (which takes precedence over `/usr/lib/systemd/system/`), edit the copy, then run `systemctl daemon-reload` — see the worked example in §16.17 below.
+
+## 16.16 Configuration File Precedence
+Configuration files for `systemd-tmpfiles` can exist in **three places**:
+- `/etc/tmpfiles.d/*.conf`
+- `/run/tmpfiles.d/*.conf`
+- `/usr/lib/tmpfiles.d/*.conf`
+
+| Location | Purpose |
+|---|---|
+| **`/usr/lib/tmpfiles.d/`** | Files here are provided by the **relevant RPM packages** — you should **not** edit these files (they get overwritten by package updates) |
+| **`/run/tmpfiles.d/`** | Files here are themselves **volatile**, normally used by daemons to manage their own **runtime** temporary files |
+| **`/etc/tmpfiles.d/`** | Files here are meant for **administrators** to configure custom temporary locations, and to **override vendor-provided defaults** |
+
+> 💡 This is the exact same **precedence pattern** used across systemd generally (unit files, `sysctl.d`, `modules-load.d`, etc.): `/etc` = admin overrides (highest precedence), `/run` = runtime/volatile, `/usr/lib` = vendor defaults (lowest precedence, don't touch).
+
+## 16.17 Worked Example — Overriding `systemd-tmpfiles-clean.timer` Safely
+
+```bash
+[root@client ~]# systemctl list-units --type=timer
+UNIT                            LOAD    ACTIVE  SUB     DESCRIPTION
+dnf-makecache.timer             loaded  active  waiting dnf makecache --timer
+logrotate.timer                 loaded  active  waiting Daily rotation of log files
+mlocate-updatedb.timer          loaded  active  waiting Updates mlocate database every day
+sysstat-collect.timer           loaded  active  waiting Run system activity accounting tool every 10 minutes
+sysstat-summary.timer           loaded  active  waiting Generate summary of yesterday's process accounting
+systemd-tmpfiles-clean.timer    loaded  active  waiting Daily Cleanup of Temporary Directories
+unbound-anchor.timer            loaded  active  waiting daily update of the root trust anchor for DNSSEC
+
+7 loaded units listed. Pass --all to see loaded but inactive units, too.
+To show all installed unit files use 'systemctl list-unit-files'.
+```
+
+```bash
+[root@client ~]# systemctl cat systemd-tmpfiles-clean.timer
+# /usr/lib/systemd/system/systemd-tmpfiles-clean.timer
+...
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+```
+
+**Copy the vendor unit file into `/etc/systemd/system/` before editing it:**
+```bash
+[root@client ~]# cp /usr/lib/systemd/system/systemd-tmpfiles-clean.timer /etc/systemd/system/systemd-tmpfiles-clean.timer
+[root@client ~]#
+```
+- Once copied, you would edit the `[Timer]` section inside the **`/etc/systemd/system/`** copy (e.g. change `OnUnitActiveSec=1d` to `OnUnitActiveSec=30min`), then run **`systemctl daemon-reload`** followed by **`systemctl restart systemd-tmpfiles-clean.timer`** to apply the new schedule.
+- Because `/etc/systemd/system/` takes **precedence** over `/usr/lib/systemd/system/` (§16.16), `systemd` will use your edited copy going forward instead of the original vendor-provided timer file — and the original stays untouched, safe from being clobbered by a future package update.
+
+---
+
+## 16.18 Quick Reference: `cron`/`anacron`/`systemd-tmpfiles` Files & Commands
+
+| Item | Purpose |
+|---|---|
+| `crontab -e` / `-l` / `-r` | Edit / list / remove the current user's cron jobs |
+| `/var/spool/cron/USERNAME` | Per-user crontab file, one per user with scheduled jobs |
+| `/etc/cron.d/` | Drop-in directory for extra system-wide cron files |
+| `/etc/cron.allow` / `/etc/cron.deny` | Per-user access control for `crontab`, same pattern as `at.allow`/`at.deny` |
+| `/etc/crontab` | System-wide crontab syntax reference / system jobs (includes a `user-name` field) |
+| `/etc/anacrontab` | Configuration for `anacron` — period-based jobs (`cron.daily`, `cron.weekly`, `cron.monthly`) that catch up after downtime |
+| `/etc/cron.hourly` `/etc/cron.daily` `/etc/cron.weekly` `/etc/cron.monthly` | Drop-in directories of scripts, executed via `run-parts` on the matching schedule |
+| `run-parts DIRECTORY` | Executes every executable script found in a directory, in order |
+| `systemctl list-units --type=timer` | List all active systemd timer units (the systemd-native alternative to cron) |
+| `systemctl cat UNIT` | Print the full contents of a unit file |
+| `systemd-tmpfiles --create --remove` | Run at boot via `systemd-tmpfiles-setup`; creates/removes files per `tmpfiles.d` config |
+| `systemd-tmpfiles --clean` | Run periodically via `systemd-tmpfiles-clean.timer`; purges stale temp files |
+| `/etc/tmpfiles.d/*.conf` | Admin-defined tmpfiles config — highest precedence, overrides vendor defaults |
+| `/run/tmpfiles.d/*.conf` | Volatile runtime tmpfiles config, used by daemons |
+| `/usr/lib/tmpfiles.d/*.conf` | Vendor/package-provided tmpfiles config — do not edit |
+| `systemctl daemon-reload` | Reload systemd manager config after editing/copying a unit file |
+
+> 💡 Rule of thumb: **`cron`** = exact-time recurring jobs (assumes the box is always on); **`anacron`** = period-based recurring jobs that catch up after downtime (good for laptops/desktops); **`systemd timers`** = the modern, unit-file-based way to do either, with richer dependency and logging integration via `systemd`/`journalctl`.
+
+
+# Chapter 16 — Scheduling Future Tasks: `at` and `cron` (Part 3)
+
+## 16.19 Worked Example — Editing the Timer & Reloading `systemd`
+
+Continuing from the copied unit file (§16.17), open the `/etc/systemd/system/` copy and change **both** timer parameters to `30min`:
+
+```bash
+[root@client ~]# cp /usr/lib/systemd/system/systemd-tmpfiles-clean.timer /etc/systemd/system/systemd-tmpfiles-clean.timer
+[root@client ~]# vi /etc/systemd/system/systemd-tmpfiles-clean.timer
+[root@client ~]#
+[root@client ~]#
+[root@client ~]# systemctl daemon-reload
+[root@client ~]#
+```
+
+**Resulting `[Timer]` section after editing:**
+```ini
+[Unit]
+Description=Daily Cleanup of Temporary Directories
+Documentation=man:tmpfiles.d(5) man:systemd-tmpfiles(8)
+ConditionPathExists=!/etc/initrd-release
+
+[Timer]
+OnBootSec=30min
+OnUnitActiveSec=30min
+```
+> 💡 Both values were changed here purely as a **demonstration** — in practice you'd typically only touch `OnUnitActiveSec` (how often it repeats) and leave `OnBootSec` (the delay after boot before the first run) at its default unless you have a specific reason to change both.
+
+**Confirming the change took effect — `systemctl cat` now reads from `/etc/systemd/system/`:**
+```bash
+[root@client ~]# systemctl cat systemd-tmpfiles-clean.timer
+# /etc/systemd/system/systemd-tmpfiles-clean.timer
+#  SPDX-License-Identifier: LGPL-2.1-or-later
+#
+#  This file is part of systemd.
+#
+#  systemd is free software; you can redistribute it and/or modify it
+#  under the terms of the GNU Lesser General Public License as published by
+#  the Free Software Foundation; either version 2.1 of the License, or
+#  (at your option) any later version.
+
+[Unit]
+Description=Daily Cleanup of Temporary Directories
+Documentation=man:tmpfiles.d(5) man:systemd-tmpfiles(8)
+ConditionPathExists=!/etc/initrd-release
+
+[Timer]
+OnBootSec=30min
+OnUnitActiveSec=30min
+[root@client ~]#
+```
+> ⚠️ Notice the comment header on the first line now reads **`# /etc/systemd/system/systemd-tmpfiles-clean.timer`** instead of `/usr/lib/systemd/system/...` — this confirms `systemd` is now loading the **admin-edited copy** from `/etc/`, which takes precedence over the original vendor file in `/usr/lib/` (per the precedence rule in §16.16), and that `daemon-reload` successfully picked up the change.
+
+## 16.20 Exploring the `tmpfiles.d` Configuration Directories
+
+### `/etc/tmpfiles.d/` starts out empty
+```bash
+[root@client ~]# ls /etc/tmpfiles.d/
+[root@client ~]#
+[root@client ~]#
+```
+> 💡 An empty `/etc/tmpfiles.d/` is normal on a fresh system — it simply means the **administrator** hasn't added any custom or override configuration files yet; the system still runs entirely on the vendor-provided files under `/usr/lib/tmpfiles.d/`.
+
+### `/usr/lib/tmpfiles.d/` — the full set of vendor-provided configs
+```bash
+[root@client ~]# cd /usr/lib/tmpfiles.d/
+[root@client tmpfiles.d]# ls
+cockpit-tempfiles.conf     iscsi.conf              podman.conf                  systemd-nologin.conf
+colord.conf                journal-nocow.conf      README                       systemd-nspawn.conf
+criu.conf                  legacy.conf              rpcbind.conf                systemd-pstore.conf
+cryptsetup.conf            libselinux.conf          samba.conf                   systemd-tmp.conf
+cups.conf                  libstoragemgmt.conf      selinux-policy.conf          tmp.conf
+cups-lp.conf                lockdev.conf             setroubleshoot.conf          tpm2-tss-fapi.conf
+dbus.conf                   lvm2.conf                setup.conf                   tuned.conf
+dnf.conf                    man-db.conf              spice-vdagentd.conf          udisks2.conf
+etc.conf                    mdadm.conf               static-nodes-permissions.conf var.conf
+gvfsd-fuse-tmpfiles.conf    ostree-tmpfiles.conf     subscription-manager.conf    x11.conf
+home.conf                   pam.conf                 sudo.conf
+httpd.conf                  pcp-conf.conf            systemd.conf
+[root@client tmpfiles.d]#
+```
+- Every package that needs to manage its own temp files/directories (e.g. `cups`, `samba`, `sudo`, `httpd`, `dbus`) ships its **own `.conf` file** here — this is exactly the RPM-provided, "don't edit" tier described in §16.16.
+- Note **`tmp.conf`**, highlighted above — this is the file that governs the well-known `/tmp` and `/var/tmp` cleanup rules referenced throughout this chapter.
+
+### Reading `tmp.conf` — the rules behind `/tmp` and `/var/tmp` cleanup
+```bash
+[root@client tmpfiles.d]# cat tmp.conf
+#  This file is part of systemd.
+#
+#  systemd is free software; you can redistribute it and/or modify it
+#  under the terms of the GNU Lesser General Public License as published by
+#  the Free Software Foundation; either version 2.1 of the License, or
+#  (at your option) any later version.
+
+# See tmpfiles.d(5) for details
+
+# Clear tmp directories separately, to make them easier to override
+q /tmp 1777 root root 10d
+q /var/tmp 1777 root root 30d
+[root@client tmpfiles.d]#
+```
+- This is the **authoritative source** confirming the numbers referenced back in §3 ("File Naming Rules"/filesystem hierarchy notes): `/tmp` is cleared after **10 days**, `/var/tmp` after **30 days** — both enforced by `systemd-tmpfiles`, not by a cron job.
+
+### `tmpfiles.d` line syntax — breaking down `q /tmp 1777 root root 10d`
+
+| Field | Example value | Meaning |
+|---|---|---|
+| **Type** | `q` | The action to take on this path — `q` means "create the directory (with subvolume/quota awareness) and age-clean its contents", `d` means "create as a plain directory", `f` means "create a file", `r` means "remove", etc. |
+| **Path** | `/tmp` | The file or directory this rule applies to |
+| **Mode** | `1777` | Permissions to enforce (here: sticky bit + `rwxrwxrwx` — matches the sticky-bit example from §7.8) |
+| **UID** | `root` | Owning user to enforce |
+| **GID** | `root` | Owning group to enforce |
+| **Age** | `10d` | Files untouched for longer than this are **deleted** during a clean pass (`d`=days, also supports `s`, `m`, `h`, `w` for seconds/minutes/hours/weeks) |
+
+## 16.21 Creating a Custom `tmpfiles.d` Override
+
+Copy the vendor `tmp.conf` into `/etc/tmpfiles.d/` (the admin-override tier) before editing it — same safe-override pattern used for the timer unit in §16.17/§16.19:
+```bash
+[root@client tmpfiles.d]# vi tmp.conf
+[root@client tmpfiles.d]# cp tmp.conf /etc/tmpfiles.d/
+[root@client tmpfiles.d]#
+[root@client tmpfiles.d]#
+```
+> ⚠️ Just like unit files, **never edit configs directly under `/usr/lib/tmpfiles.d/`** — copy them into `/etc/tmpfiles.d/` first. The `/etc/` copy automatically **overrides** the vendor file of the same name (per §16.16), and stays safe from being overwritten by a future package update.
+
+### Adding a new custom rule
+Edit the copy under `/etc/tmpfiles.d/tmp.conf` to add a new line for a custom directory, `/tmp1`, that should be **wiped every 30 seconds**:
+```bash
+[root@client tmpfiles.d]# cat tmp.conf
+#  This file is part of systemd.
+#
+#  systemd is free software; you can redistribute it and/or modify it
+#  under the terms of the GNU Lesser General Public License as published by
+#  the Free Software Foundation; either version 2.1 of the License, or
+#  (at your option) any later version.
+
+# See tmpfiles.d(5) for details
+
+# Clear tmp directories separately, to make them easier to override
+q /tmp 1777 root root 10d
+q /var/tmp 1777 root root 30d
+q /tmp1 0700 root root 30s
+~
+```
+- The new line **`q /tmp1 0700 root root 30s`** tells `systemd-tmpfiles` to manage a directory called `/tmp1`, with mode `0700` (owner-only access, no sticky bit), owned by `root:root`, and to delete any of its contents that haven't been touched in **30 seconds** — an intentionally short interval here purely to demonstrate the cleanup behavior quickly.
+
+## 16.22 Applying the Rule — `systemd-tmpfiles --create`
+
+**Before applying — `/tmp1` doesn't exist yet:**
+```bash
+[root@client tmpfiles.d]# vi tmp.conf
+[root@client tmpfiles.d]#
+[root@client tmpfiles.d]#
+[root@client tmpfiles.d]# ls -ld /tmp
+drwxrwxrwt. 15 root root 4096 Jul  5 21:30 /tmp
+[root@client tmpfiles.d]# systemd-tmpfiles --create
+```
+- **`systemd-tmpfiles --create`** (with no file argument) re-reads **every** configuration file across all three `tmpfiles.d` locations (`/etc`, `/run`, `/usr/lib`) and creates/fixes anything marked for creation — this is the same action that runs automatically at boot via `systemd-tmpfiles-setup` (§16.15).
+
+**Applying a single specific file instead of the whole set:**
+```bash
+[root@client tmpfiles.d]# systemd-tmpfiles --create tmp.conf
+[root@client tmpfiles.d]#
+[root@client tmpfiles.d]#
+```
+> 💡 Passing a filename directly (as shown here) limits the run to just that one config file — useful when testing a new rule without re-processing every other `tmpfiles.d` file on the system.
+
+**Confirming `/tmp1` was created with the requested permissions:**
+```bash
+[root@client tmpfiles.d]# ls -ld /tmp*
+drwxrwxrwt. 15 root root 4096 Jul  5 21:30 /tmp
+drwx------.  2 root root    6 Jul  5 22:18 /tmp1
+[root@client tmpfiles.d]#
+```
+- `/tmp1` now exists with exactly the mode requested (**`drwx------`** = `0700`), owned by `root:root` — proof that `systemd-tmpfiles --create` read the new rule from `/etc/tmpfiles.d/tmp.conf` and acted on it immediately, without needing a reboot.
+
+## 16.23 Testing the Cleanup Behavior — `systemd-tmpfiles --clean`
+
+Create some test files inside `/tmp1`, wait past the 30-second age limit, then trigger a manual clean pass:
+```bash
+[root@client tmp1]#
+[root@client tmp1]#
+[root@client tmp1]# sleep 30
+[root@client tmp1]# ls
+file1  file2
+[root@client tmp1]# systemd-tmpfiles --clean /etc/tmpfiles.d/tmp.conf
+```
+- **`systemd-tmpfiles --clean FILE`** runs only the **age-based deletion** logic (not creation) for the rules in the given config file — this is the same action that `systemd-tmpfiles-clean.timer` triggers automatically on its regular interval (§16.15/§16.19).
+- Since `file1` and `file2` were sitting in `/tmp1` for at least the `30s` age limit configured in the custom rule, running `--clean` here removes them — confirming the custom `/tmp1` rule from §16.21 is being enforced exactly as written.
+
+> 💡 **`--create` vs `--clean` vs plain (no flag):**
+> - `--create` → creates/fixes permissions on paths marked for creation (`d`, `f`, `q`, etc.), does **not** delete aged-out files.
+> - `--clean` → only removes files/directories that have exceeded their configured **age**, does **not** create anything new.
+> - `--create --remove` (used together, as seen in `systemd-tmpfiles-setup` at boot, §16.15) → creates everything needed **and** removes anything explicitly marked for deletion (different from age-based `--clean`).
+
+---
+
+## 16.24 Quick Reference: `systemd-tmpfiles` Workflow
+
+| Step | Command |
+|---|---|
+| 1. Never edit vendor configs directly | Don't touch `/usr/lib/tmpfiles.d/*.conf` or `/usr/lib/systemd/system/*.timer` |
+| 2. Copy the file to the admin-override tier | `cp /usr/lib/tmpfiles.d/tmp.conf /etc/tmpfiles.d/` |
+| 3. Edit the copy | `vi /etc/tmpfiles.d/tmp.conf` |
+| 4. Apply/create immediately (optional, for testing) | `systemd-tmpfiles --create [FILE]` |
+| 5. Test cleanup logic manually (optional) | `systemd-tmpfiles --clean [FILE]` |
+| 6. If a **timer unit** was also edited, reload systemd | `systemctl daemon-reload` |
+| 7. Confirm what systemd is actually using | `systemctl cat UNIT` (shows the winning file's path in the header comment) |
+
+**Line syntax cheat sheet — `tmpfiles.d` config files:**
+```
+TYPE  PATH  MODE  UID  GID  AGE
+q     /tmp  1777  root root 10d
+```
+| Type | Meaning |
+|---|---|
+| `d` | Create a directory if it doesn't exist |
+| `q` | Create a subvolume/directory (quota-aware) and age-clean its contents |
+| `f` | Create a file if it doesn't exist |
+| `r` | Remove a file/directory (empty only) |
+| `R` | Remove a file/directory **recursively** |
+| `z` | Adjust permissions/ownership only (don't create) |
+
+> 💡 Rule of thumb: this whole chapter follows one consistent theme — **`/etc/` always wins.** Whether it's `at.allow`/`at.deny`, per-user crontabs, `cron.d` drop-ins, systemd timer units, or `tmpfiles.d` configs, the pattern is always the same: vendor defaults live in `/usr/lib/`, admins override by placing an edited copy under `/etc/`, and the tool (`systemctl daemon-reload`, `systemd-tmpfiles --create`, etc.) is told to pick the change back up.
