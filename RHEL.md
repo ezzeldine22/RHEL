@@ -4305,3 +4305,357 @@ q     /tmp  1777  root root 10d
 | `z` | Adjust permissions/ownership only (don't create) |
 
 > 💡 Rule of thumb: this whole chapter follows one consistent theme — **`/etc/` always wins.** Whether it's `at.allow`/`at.deny`, per-user crontabs, `cron.d` drop-ins, systemd timer units, or `tmpfiles.d` configs, the pattern is always the same: vendor defaults live in `/usr/lib/`, admins override by placing an edited copy under `/etc/`, and the tool (`systemctl daemon-reload`, `systemd-tmpfiles --create`, etc.) is told to pick the change back up.
+
+# Chapter 17 — Performance Tuning: `nice`/`renice` Recap & the `tuned` Daemon
+
+---
+
+## Table of Contents
+
+- [17.1 Linux Process Scheduling & Multitasking — Recap](#171-linux-process-scheduling--multitasking--recap)
+- [17.2 Viewing and Setting Nice Values — Worked Examples](#172-viewing-and-setting-nice-values--worked-examples)
+- [17.3 Introducing `tuned`](#173-introducing-tuned)
+- [17.4 Static vs Dynamic Tuning](#174-static-vs-dynamic-tuning)
+- [17.5 Installing and Enabling `tuned`](#175-installing-and-enabling-tuned)
+- [17.6 Tuning Profile Categories](#176-tuning-profile-categories)
+- [17.7 Built-in Tuning Profiles — RHEL 9](#177-built-in-tuning-profiles--rhel-9)
+- [17.8 Managing Profiles with `tuned-adm`](#178-managing-profiles-with-tuned-adm)
+- [17.9 Worked Terminal Examples — `tuned-adm`](#179-worked-terminal-examples--tuned-adm)
+- [17.10 Installing Extra Profiles from a Repository](#1710-installing-extra-profiles-from-a-repository)
+- [17.11 Exploring `/usr/lib/tuned/` — Profile Files on Disk](#1711-exploring-usrlibtuned--profile-files-on-disk)
+- [17.12 `tuned-main.conf` — Global Daemon Configuration](#1712-tuned-mainconf--global-daemon-configuration)
+- [17.13 Quick Reference](#1713-quick-reference)
+
+---
+
+## 17.1 Linux Process Scheduling & Multitasking — Recap
+
+- Linux (and other OSes) run more processes than there are CPU cores by using a technique called **time-slicing**.
+- The part of the Linux **kernel** that performs this switching between processes is called the **process scheduler**.
+- There are exactly **40 levels of niceness** a process can have, ranging from **`-20` to `19`**.
+- By default, a process **inherits** its nice level from its parent — usually **`0`**.
+- **Higher** nice values = **less** priority (the process is being "nicer" to others). **Lower** (more negative) nice values = **higher** priority.
+- Only **root** is allowed to set **negative** nice levels, and only root can **lower** the nice level of an already-running process.
+- **Unprivileged users** may only set **positive** nice levels, and can only **raise** — never lower — the nice value of their own existing processes.
+
+> 💡 This is the same 40-level scale (`-20`…`19`) and inheritance behaviour introduced in §8.9 — this section adds the worked command-line examples.
+
+---
+
+## 17.2 Viewing and Setting Nice Values — Worked Examples
+
+### Viewing nice values
+
+```bash
+ps l                                        # shows the NI column
+# — or —
+ps axo user,pid,nice,command
+ps axo user,pid,command,nice --sort=nice     # sort by nice value
+ps axo user,pid,command,nice --sort=user      # sort by user
+```
+
+### Starting a process with `nice`
+
+```bash
+[root@lab01 ~]# nice vim text &     # Default nice offset applied by `nice` alone is 10
+[1] 9182
+
+[root@lab01 ~]# nice -n vim text &   # specify a custom nice value with -n
+```
+
+### Changing a running process's priority with `renice`
+
+```bash
+[root@lab01 ~]# renice 19 9182          # 19 is the new nice value; 9182 is the PID
+[root@lab01 ~]# top                      # inside top, press "r" to renice a process interactively
+```
+
+> 💡 `ps` gives a one-time snapshot of nice values; `top` (press **`r`**) lets you renice a process **interactively**, without needing to look up its PID separately first.
+
+---
+
+## 17.3 Introducing `tuned`
+
+- **System administrators** can optimize the performance of a system by adjusting various **device settings** based on a variety of use-case **workloads**.
+- The **`tuned`** daemon applies tuning adjustments both **statically** and **dynamically**, using **tuning profiles** that reflect particular workload requirements.
+
+---
+
+## 17.4 Static vs Dynamic Tuning
+
+### Configuring Static Tuning
+- Static tuning configures **predefined kernel parameters** in profiles that `tuned` applies at runtime.
+- With static tuning, kernel parameters are set for **overall performance expectations** and are **not adjusted** as activity levels change.
+
+### Configuring Dynamic Tuning
+- With dynamic tuning, the `tuned` daemon **monitors system activity** and adjusts settings depending on runtime behaviour changes.
+- Dynamic tuning is **continuously adjusting** tuning to fit the current workload, starting with the initial settings declared in the chosen tuning profile.
+
+---
+
+## 17.5 Installing and Enabling `tuned`
+
+```bash
+[root@host ~]$ yum install tuned
+[root@host ~]$ systemctl enable --now tuned
+```
+
+---
+
+## 17.6 Tuning Profile Categories
+
+The `tuned` application provides profiles divided into the following categories:
+
+- **Power-saving profiles**
+- **Performance-boosting profiles**
+
+The performance-boosting profiles include profiles that focus on:
+
+- Low latency for storage and network
+- High throughput for storage and network
+- Virtual machine performance
+- Virtualization host performance
+
+---
+
+## 17.7 Built-in Tuning Profiles — RHEL 9
+
+| Tuned Profile | Purpose |
+|---|---|
+| `balanced` | Ideal for systems that require a compromise between power saving and performance |
+| `desktop` | Derived from the `balanced` profile. Provides faster response of interactive applications |
+| `throughput-performance` | Tunes the system for maximum throughput |
+| `latency-performance` | Ideal for server systems that require low latency at the expense of power consumption |
+| `network-latency` | Derived from the `latency-performance` profile. Enables additional network tuning parameters to provide low network latency |
+| `network-throughput` | Derived from the `throughput-performance` profile. Additional network tuning parameters are applied for maximum network throughput |
+| `powersave` | Tunes the system for maximum power saving |
+| `virtual-guest` | Tunes the system for maximum performance if it runs on a virtual machine |
+| `virtual-host` | Tunes the system for maximum performance if it acts as a host for virtual machines |
+
+> 💡 A few more profiles exist beyond the core set above — `accelerator-performance` (throughput tuning with disabled higher-latency STOP states), `hpc-compute` (HPC workloads), `intel-sst` (Intel Speed Select Base Frequency), `optimize-serial-console`, and `oracle` (Oracle RDBMS) — visible via `tuned-adm list` (§17.9).
+
+---
+
+## 17.8 Managing Profiles with `tuned-adm`
+
+- The **`tuned-adm`** command is used to **change settings of the `tuned` daemon**.
+- The `tuned-adm` command can **query current settings**, **list available profiles**, **recommend** a tuning profile for the system, **change profiles directly**, or **turn off tuning**.
+
+### Identify the currently active profile
+```bash
+[root@host ~]# tuned-adm active
+Current active profile: virtual-guest
+```
+
+### List all available profiles
+```bash
+[root@host ~]# tuned-adm list
+```
+- Lists **all** available tuning profiles, including both **built-in** profiles and **custom** tuning profiles created by a system administrator.
+
+### Switch the active profile
+```bash
+[root@host ~]$ tuned-adm profile throughput-performance
+[root@host ~]$ tuned-adm active
+Current active profile: throughput-performance
+```
+> Use `tuned-adm profile PROFILENAME` to switch the active profile to a different one that better matches the system's current tuning requirements.
+
+### Get a recommendation
+```bash
+[root@host ~]$ tuned-adm recommend
+virtual-guest
+```
+- The `tuned-adm` command can **recommend** a tuning profile for the system. This mechanism is used to determine the **default profile** of a system after installation.
+
+### Revert / turn off tuning
+```bash
+[root@host ~]$ tuned-adm off
+[root@host ~]$ tuned-adm active
+No current active profile.
+```
+- To revert the setting changes made by the current profile, either switch to another profile **or** deactivate the `tuned` daemon with **`tuned-adm off`**.
+
+---
+
+## 17.9 Worked Terminal Examples — `tuned-adm`
+
+```bash
+[root@server ~]# tuned-adm list
+Available profiles:
+- accelerator-performance  - Throughput performance based tuning with disabled higher latency STOP states
+- balanced                 - General non-specialized tuned profile
+- desktop                  - Optimize for the desktop use-case
+- hpc-compute               - Optimize for HPC compute workloads
+- intel-sst                  - Configure for Intel Speed Select Base Frequency
+- latency-performance         - Optimize for deterministic performance at the cost of increased power consumption
+- network-latency               - ...focused on low latency network performance
+- network-throughput             - ...generally only necessary on older CPUs or 40G+ networks
+- optimize-serial-console          - Optimize for serial console use.
+- oracle                             - Optimize for Oracle RDBMS
+- powersave                           - Optimize for low power consumption
+- throughput-performance                - Broadly applicable tuning across a variety of common server workloads
+- virtual-guest                           - Optimize for running inside a virtual guest
+- virtual-host                              - Optimize for running KVM guests
+Current active profile: virtual-guest
+
+[root@server ~]# tuned-adm profile oracle
+[root@server ~]# tuned-adm active
+Current active profile: oracle
+
+# A profile name can also be a SPACE-SEPARATED LIST of profiles, merged together:
+[root@server ~]# tuned-adm profile oracle throughput-performance
+[root@server ~]# tuned-adm active
+Current active profile: oracle throughput-performance
+```
+
+> 💡 **Combining profiles:** `tuned-adm profile oracle throughput-performance` applies **both** profiles' settings together — this is how you layer a workload-specific profile (`oracle`) on top of a general performance profile (`throughput-performance`) instead of picking only one.
+
+---
+
+## 17.10 Installing Extra Profiles from a Repository
+
+Some profiles (e.g. `oracle`) ship in a **separate package** and aren't present until installed:
+
+```bash
+[root@server ~]# dnf search profiles
+...
+tuned-profiles-atomic.noarch            : Additional tuned profile(s) targeted to Atomic
+tuned-profiles-cpu-partitioning.noarch  : Additional tuned profile(s) optimized for CPU partitioning
+tuned-profiles-mssql.noarch             : Additional tuned profile(s) for MS SQL Server
+tuned-profiles-oracle.noarch            : Additional tuned profile(s) targeted to Oracle loads
+tuned-profiles-postgresql.noarch        : Additional tuned profile(s) targeted to PostgreSQL server loads
+tuned-profiles-spectrumscale.noarch     : Additional tuned profile(s) optimized for IBM Spectrum Scale
+
+[root@server ~]# dnf install tuned-profiles-oracle.noarch
+...
+Installed:
+  tuned-profiles-oracle-2.19.0-1.el9.noarch
+Complete!
+
+[root@server ~]# tuned-adm list
+...
+- oracle    - Optimize for Oracle RDBMS   ← now shows up in the list
+```
+
+> 💡 This mirrors the RPM/YUM pattern from §14: `dnf search` locates the package that **provides** a given feature, and `dnf install` pulls it in (with dependencies) — `tuned-adm list` only shows a profile once the RPM providing it is actually installed.
+
+---
+
+## 17.11 Exploring `/usr/lib/tuned/` — Profile Files on Disk
+
+Every profile is really just a directory containing a `tuned.conf` file:
+
+```bash
+[root@server ~]# cd /usr/lib/tuned/
+[root@server tuned]# ls
+accelerator-performance  hpc-compute            network-throughput        recommend.d
+balanced                 intel-sst               optimize-serial-console   throughput-performance
+desktop                  latency-performance      oracle                    virtual-guest
+functions                network-latency           powersave                virtual-host
+
+[root@server tuned]# ls balanced
+tuned.conf
+
+[root@server tuned]# ls virtual-guest
+tuned.conf
+
+[root@server tuned]# cd desktop
+[root@server desktop]# cat tuned.conf
+#
+# tuned configuration
+#
+
+[main]
+summary=Optimize for the desktop use-case
+include=balanced
+
+[sysctl]
+kernel.sched_autogroup_enabled=1
+```
+
+> 💡 Notice `include=balanced` in the `desktop` profile's `[main]` section — this is exactly how the "derived from `balanced`" relationship in the profile table (§17.7) is implemented: a profile can **include** another profile and layer its own extra settings (here, `kernel.sched_autogroup_enabled=1`) on top.
+
+Other useful files at this level:
+```bash
+[root@server tuned]# cat active_profile
+oracle throughput-performance
+
+[root@server tuned]# less tuned-main.conf     # the daemon's global config — see §17.12
+```
+
+| Item | Purpose |
+|---|---|
+| `active_profile` | Records the currently active profile(s), read/written by `tuned-adm` |
+| `bootcmdline` | Kernel command-line arguments applied by the active profile at next boot |
+| `post_loaded_profile` | Tracks the profile applied after a post-boot recommendation pass |
+| `profile_mode` | Records how the active profile was selected (manual / auto) |
+| `recommend.d/` | Drop-in directory for custom recommendation rules |
+| `tuned-main.conf` | The daemon's own global configuration file (§17.12) |
+| `<profile-name>/tuned.conf` | Per-profile configuration; each installed profile gets its own directory |
+
+---
+
+## 17.12 `tuned-main.conf` — Global Daemon Configuration
+
+```ini
+# Global tuned configuration file.
+
+# Whether to use daemon. Without daemon it just applies tuning. It is
+# not recommended, because many functions don't work without daemon,
+# e.g. there will be no D-Bus, no rollback of settings, no hotplug,
+# no dynamic tuning, ...
+daemon = 1
+
+# Dynamicaly tune devices, if disabled only static tuning will be used.
+dynamic_tuning = 0
+
+# How long to sleep before checking for events (in seconds)
+# higher number means lower overhead but longer response time.
+sleep_interval = 1
+
+# Update interval for dynamic tunings (in seconds).
+# It must be multiply of the sleep_interval.
+update_interval = 10
+
+# Recommend functionality, if disabled "recommend" command will be not
+# available in CLI, daemon will not parse recommend.conf but will return
+# one hardcoded profile (by default "balanced").
+recommend_command = 1
+
+# Whether to reapply sysctl from /run/sysctl.d/, /etc/sysctl.d/ and
+# /etc/sysctl.conf.  If enabled, these sysctls will be re-appliead
+# after TuneD sysctls are applied, i.e. TuneD sysctls will not
+# ...
+```
+
+| Directive | Meaning |
+|---|---|
+| `daemon` | `1` = run as a daemon (enables D-Bus, rollback, hotplug, dynamic tuning); `0` = apply tuning once and exit. **Running without the daemon is not recommended** |
+| `dynamic_tuning` | `1` = enable dynamic tuning (§17.4); `0` = static tuning only |
+| `sleep_interval` | Seconds to sleep between checking for events; a **higher** number = lower overhead but slower response |
+| `update_interval` | Seconds between dynamic-tuning updates; must be a **multiple of `sleep_interval`** |
+| `recommend_command` | `1` = the `recommend` CLI command is available and `recommend.conf` is parsed; `0` = always returns one hardcoded profile (default `balanced`) |
+
+---
+
+## 17.13 Quick Reference
+
+| Task | Command |
+|---|---|
+| Show nice values for processes | `ps l` / `ps axo user,pid,nice,command` |
+| Start a new process with a nice offset | `nice [-n VALUE] COMMAND &` |
+| Change priority of a running process | `renice VALUE PID` |
+| Renice interactively | `top` → press `r` |
+| Install and enable `tuned` | `yum install tuned` / `systemctl enable --now tuned` |
+| Show the current active profile | `tuned-adm active` |
+| List all available profiles | `tuned-adm list` |
+| Switch to a different profile | `tuned-adm profile PROFILENAME [PROFILENAME2 ...]` |
+| Get a recommended profile | `tuned-adm recommend` |
+| Turn off tuning entirely | `tuned-adm off` |
+| Find a package that provides a profile | `dnf search profiles` |
+| Install an extra profile package | `dnf install tuned-profiles-<name>.noarch` |
+| Per-profile config file location | `/usr/lib/tuned/<profile-name>/tuned.conf` |
+| Daemon's global config file | `/usr/lib/tuned/tuned-main.conf` |
+
+> 💡 Rule of thumb: **`nice`/`renice`** operate at the level of a single **process's CPU scheduling priority**; **`tuned`** operates at the level of **whole-system kernel/device tuning** (I/O schedulers, power states, sysctls, etc.) via reusable, swappable **profiles** — the two tools solve related but different performance problems.
